@@ -21,6 +21,8 @@ const ROUTES = {
 let current = 'dashboard';
 let renderId = 0;
 const view = $('#view');
+const requiresHome = (key) => ['dashboard', 'reportes', 'config', 'usuarios'].includes(key);
+const noHome = () => app.sharedHouseholds && !app.householdId;
 
 setUnauthorizedHandler(() => { location.href = '/login.html?expired=1'; });
 
@@ -28,15 +30,16 @@ setUnauthorizedHandler(() => { location.href = '/login.html?expired=1'; });
 function paintShell() {
   const u = app.user;
   const link = (key) => { const r = ROUTES[key]; return html`<a href="#/${key}" data-route="${key}">${raw(icon(r.icon))}<span>${r.title}</span></a>`; };
-  setHtml($('#nav'), html`<div class="nav-group" style="padding-top:0">Principal</div>${['dashboard', 'gastos', 'familia', 'reportes'].map(link)}
-    <div class="nav-group">Cuenta</div>${['config', 'perfil'].map(link)}${u.role === 'admin' ? link('usuarios') : ''}`);
+  setHtml($('#nav'), html`<div class="nav-group" style="padding-top:0">Principal</div>${['dashboard', 'gastos', 'familia', 'reportes'].filter((key) => !noHome() || !requiresHome(key)).map(link)}
+    <div class="nav-group">Cuenta</div>${noHome() ? link('perfil') : ['config', 'perfil'].map(link)}${u.role === 'admin' ? link('usuarios') : ''}`);
   setHtml($('#user-chip'), html`${avatarMarkup(u.avatar, { size: 34, label: `Avatar de ${u.name}` })}<span class="meta"><b>${u.name}</b><span>${u.role === 'admin' ? 'Administrador' : 'Usuario'}</span></span>`);
   setHtml($('#top-avatar'), avatarMarkup(u.avatar, { size: 36, label: `Avatar de ${u.name}` }));
   setHtml($('#top-add'), html`${raw(icon('plus'))}Nuevo movimiento`);
   const tab = (key) => { const r = ROUTES[key]; return html`<a href="#/${key}" data-route="${key}">${raw(icon(r.icon))}<span>${r.title}</span></a>`; };
-  setHtml($('#tabbar'), html`${tab('dashboard')}${tab('gastos')}<button class="fab" type="button" data-action="add-tx" aria-label="Nuevo movimiento">${raw(icon('plus'))}</button>${tab('familia')}${tab('reportes')}`);
+  setHtml($('#tabbar'), html`${noHome() ? tab('perfil') : tab('dashboard')}${tab('gastos')}<button class="fab" type="button" data-action="add-tx" aria-label="Nuevo movimiento">${raw(icon('plus'))}</button>${tab('familia')}${noHome() ? '' : tab('reportes')}`);
   $('[data-action=period-prev]').innerHTML = icon('left');
   $('[data-action=period-next]').innerHTML = icon('right');
+  $('#tabbar').classList.toggle('no-household', noHome());
   paintTheme();
 }
 const paintTheme = () => { $('#top-theme').innerHTML = icon(getTheme() === 'dark' ? 'sun' : 'moon'); };
@@ -48,13 +51,14 @@ function paintNav() {
   $$('[data-route]').forEach((a) => {
     if (a.dataset.route === current) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
-  $('#period').hidden = !ROUTES[current].period;
+  $('#period').hidden = !ROUTES[current].period || (noHome() && current === 'familia');
 }
 
 // ── Enrutador ──
 const routeFromHash = () => {
   const key = (location.hash.replace(/^#\/?/, '').split('?')[0]) || 'dashboard';
   const r = ROUTES[key];
+  if (noHome() && (!r || requiresHome(key))) return 'familia';
   if (!r || (r.admin && app.user.role !== 'admin')) return 'dashboard';
   return key;
 };
@@ -85,7 +89,7 @@ async function render({ keepScroll = false } = {}) {
 window.addEventListener('hashchange', () => render());
 bus.addEventListener('data-changed', async (e) => {
   try { if (e.detail.meta) { await loadMeta(); paintShell(); paintNav(); } else { const b = await api.get('/api/bootstrap'); app.hasTransactions = b.hasTransactions; } } catch { /* la vista mostrará el error */ }
-  render({ keepScroll: true });
+  await render({ keepScroll: true });
 });
 document.addEventListener('themechange', () => { paintTheme(); render({ keepScroll: true }); });
 
@@ -98,7 +102,7 @@ function openUserMenu(trigger) {
   pop.className = 'popover';
   pop.setAttribute('role', 'menu');
   setHtml(pop, html`<div class="who"><b>${u.name}</b><span>${u.email}</span></div>
-    <a href="#/config" role="menuitem">${raw(icon('settings'))}Configuración</a>
+    ${noHome() ? '' : html`<a href="#/config" role="menuitem">${raw(icon('settings'))}Configuración</a>`}
     <a href="#/perfil" role="menuitem">${raw(icon('user'))}Mi perfil</a>
     ${u.role === 'admin' ? html`<a href="#/usuarios" role="menuitem">${raw(icon('shield'))}Usuarios</a>` : ''}
     <button type="button" data-action="toggle-theme" role="menuitem">${raw(icon(getTheme() === 'dark' ? 'sun' : 'moon'))}${getTheme() === 'dark' ? 'Tema claro' : 'Tema oscuro'}</button>
@@ -132,7 +136,7 @@ document.addEventListener('click', (e) => {
   if (a === 'user-menu') { e.stopPropagation(); openUserMenu(act); return; }
   if (a !== 'toggle-theme' || !act.closest('.popover')) { /* mantener popover solo para nav links */ }
   closePopover();
-  if (a === 'add-tx') openTxModal();
+  if (a === 'add-tx') openTxModal(null, { visibility: $('[data-visibility][aria-pressed=true]', view)?.dataset.visibility });
   else if (a === 'toggle-theme') toggleTheme();
   else if (a === 'logout') logout();
   else if (a === 'period-prev') shiftPeriod(-1);
@@ -151,6 +155,30 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopov
     return;
   }
   paintShell();
-  if (!location.hash) history.replaceState(null, '', '#/dashboard');
-  render();
+  if (!location.hash) history.replaceState(null, '', noHome() ? '#/familia' : '#/dashboard');
+  await render();
+  if (app.sharedHouseholds) {
+    let checking = false;
+    const refreshHousehold = async () => {
+      if (checking || document.hidden) return;
+      checking = true;
+      try {
+        const home = await api.get('/api/household');
+        if (home.id !== app.householdId || home.role !== app.householdRole) {
+          closePopover();
+          // A form opened under the previous membership must not submit to the new home.
+          document.querySelector('dialog[open] [data-close], .modal [data-close]')?.click();
+          await loadMeta();
+          paintShell();
+          await render({ keepScroll: true });
+        } else if (current === 'familia') {
+          $('[data-household]', view)?.dispatchEvent(new CustomEvent('household-changed', { detail: home }));
+        }
+      } catch { /* the next check or manual retry handles temporary failures */ }
+      finally { checking = false; }
+    };
+    setInterval(refreshHousehold, 15000);
+    document.addEventListener('visibilitychange', refreshHousehold);
+    window.addEventListener('focus', refreshHousehold);
+  }
 })();

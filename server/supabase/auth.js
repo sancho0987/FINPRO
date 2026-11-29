@@ -1,14 +1,15 @@
 'use strict';
 const config = require('../config');
 const { setSessionCookies, clearSessionCookies } = require('./session');
-const { AppError, badRequest, unauthorized } = require('../utils/errors');
+const { AppError, badRequest, forbidden, unauthorized } = require('../utils/errors');
 
-async function authRequest(path, { method = 'POST', body, accessToken } = {}) {
+async function authRequest(path, { method = 'POST', body, accessToken, signal } = {}) {
   const headers = { apikey: config.supabaseAnonKey, 'Content-Type': 'application/json' };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   const response = await fetch(`${config.supabaseUrl}/auth/v1${path}`, {
     method,
     headers,
+    signal,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const data = await response.json().catch(() => ({}));
@@ -45,6 +46,7 @@ const setAuthSession = (res, data) => {
 };
 
 async function register(req, res) {
+  if (!config.allowRegistration) throw forbidden('El registro de nuevas cuentas está deshabilitado.');
   const { name, email, password } = req.valid.body;
   const redirectTo = `${config.appUrl}/app`;
   const data = await authRequest(`/signup?redirect_to=${encodeURIComponent(redirectTo)}`, { body: { email, password, data: { full_name: name } } });
@@ -107,7 +109,7 @@ async function completeRecovery(req, res) {
 
 async function updateProfile(req, res) {
   const { name, email } = req.valid.body;
-  const changes = { data: { ...req.user.user_metadata, full_name: name } };
+  const changes = { data: { ...req.user.userMetadata, full_name: name } };
   if (email !== req.user.email) changes.email = email;
   await authRequest('/user', { method: 'PUT', accessToken: req.supabaseAccessToken, body: changes });
   const { error } = await req.supabase.from('profiles').update({ full_name: name }).eq('id', req.user.id);

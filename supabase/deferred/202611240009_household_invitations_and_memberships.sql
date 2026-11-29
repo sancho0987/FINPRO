@@ -1,3 +1,5 @@
+-- Superseded draft. For the single-household model, review
+-- 202611270001_shared_households.sql and 202611270002_personal_movements.sql.
 -- A user may participate in more than one household. Existing memberships are
 -- preserved; the application selects one active household per browser session.
 alter table public.household_members drop constraint household_members_user_id_key;

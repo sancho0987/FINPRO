@@ -8,6 +8,8 @@ import { avatarMarkup } from '../components/avatar.js';
 const F = { q: '', role: '', status: '', page: 1 };
 
 export async function render({ root, isCurrent }) {
+  const householdId = app.householdId;
+  const householdTarget = householdId ? { householdId } : undefined;
   const [stats, list] = await Promise.all([
     api.get('/api/admin/stats'),
     api.get('/api/admin/users', { q: F.q, role: F.role, status: F.status, page: F.page, limit: 15 }),
@@ -17,9 +19,11 @@ export async function render({ root, isCurrent }) {
   const canManageAdmins = list.canManageAdmins ?? true;
   const opt = (v, cur, l) => html`<option value="${v}" ${raw(v === cur ? 'selected' : '')}>${l}</option>`;
   setHtml(root, html`
-    <div class="page-head"><div><h1>Usuarios</h1><p>Administra las cuentas de FINPRO. Por privacidad no ves los movimientos de nadie.</p></div></div>
+    <div class="page-head"><div><h1>Usuarios</h1><p>${householdId
+      ? 'Administra el acceso y los roles del hogar. Los movimientos personales son privados.'
+      : 'Administra las cuentas de FINPRO y controla sus permisos.'}</p></div></div>
     <dl class="kpis"><div class="kpi"><dt>Usuarios</dt><dd>${st.users}</dd></div><div class="kpi"><dt>Activos</dt><dd>${st.activeUsers}</dd></div>
-      <div class="kpi"><dt>Administradores</dt><dd>${st.admins}</dd></div><div class="kpi"><dt>Nuevos (7 días)</dt><dd>${st.newLast7Days}</dd></div></dl>
+      <div class="kpi"><dt>Administradores</dt><dd>${st.admins}</dd></div><div class="kpi"><dt>${householdId ? 'Ingresos al hogar (7 días)' : 'Nuevos (7 días)'}</dt><dd>${st.newLast7Days}</dd></div></dl>
     <section class="panel">
       <form class="toolbar" style="grid-template-columns:minmax(180px,2fr) 1fr 1fr" id="uf" role="search">
         <div class="search">${raw(icon('search'))}<input class="input" id="u-q" type="search" placeholder="Buscar por nombre o correo" aria-label="Buscar usuarios" value="${F.q}"></div>
@@ -35,7 +39,7 @@ export async function render({ root, isCurrent }) {
           <td class="full"><div class="row-actions">
             <button class="btn btn-icon" type="button" data-reset="${u.id}" title="Enviar enlace de recuperación" aria-label="Enviar enlace de recuperación a ${u.name}">${raw(icon('key'))}</button>
             ${canManageTarget ? html`<button class="btn btn-sm ${u.isActive ? 'btn-ghost' : 'btn-primary'}" type="button" data-toggle="${u.id}">${u.isActive ? 'Desactivar' : 'Activar'}</button>
-            <button class="btn btn-icon danger" type="button" data-del="${u.id}" aria-label="Eliminar a ${u.name}">${raw(icon('trash'))}</button>` : ''}</div></td></tr>`; })}
+            <button class="btn btn-icon danger" type="button" data-del="${u.id}" aria-label="${householdId ? 'Quitar del hogar a' : 'Eliminar a'} ${u.name}">${raw(icon('trash'))}</button>` : ''}</div></td></tr>`; })}
         </tbody></table></div>
         <div class="pager"><span>${list.total} usuario(s) · Página ${list.page} de ${list.pages}</span><div class="btns">
           <button class="btn btn-sm btn-ghost" type="button" data-page="${list.page - 1}" ${raw(list.page <= 1 ? 'disabled' : '')}>Anterior</button>
@@ -58,7 +62,7 @@ export async function render({ root, isCurrent }) {
     const sel = e.target.closest('[data-role]'); if (!sel) return;
     const u = byId(sel.dataset.role);
     if (!(await confirmDialog({ title: 'Cambiar rol', message: `${u.name} pasará a ser ${sel.value === 'admin' ? 'administrador' : 'usuario'}.`, confirmText: 'Cambiar rol' }))) return redo();
-    try { await api.patch(`/api/admin/users/${u.id}`, { role: sel.value }); toast('Rol actualizado'); } catch (ex) { toast(ex.message, 'error'); }
+    try { await api.patch(`/api/admin/users/${u.id}`, { ...householdTarget, role: sel.value }); toast('Rol actualizado'); } catch (ex) { toast(ex.message, 'error'); }
     redo();
   });
   root.addEventListener('click', async (e) => {
@@ -67,17 +71,25 @@ export async function render({ root, isCurrent }) {
     const tg = e.target.closest('[data-toggle]');
     if (tg) {
       const u = byId(tg.dataset.toggle);
-      if (u.isActive && !(await confirmDialog({ title: 'Desactivar cuenta', message: `${u.name} no podrá iniciar sesión y se cerrarán sus sesiones abiertas. Sus datos se conservan.`, confirmText: 'Desactivar', danger: true }))) return;
-      try { await api.patch(`/api/admin/users/${u.id}`, { isActive: !u.isActive }); toast(u.isActive ? 'Cuenta desactivada' : 'Cuenta activada'); } catch (ex) { toast(ex.message, 'error'); }
+      if (u.isActive && !(await confirmDialog({ title: householdId ? 'Suspender acceso al hogar' : 'Desactivar cuenta',
+        message: householdId ? `${u.name} perderá el acceso a las finanzas compartidas. Su cuenta y sus movimientos se conservan.`
+          : `${u.name} no podrá iniciar sesión y se cerrarán sus sesiones abiertas. Sus datos se conservan.`, confirmText: 'Desactivar', danger: true }))) return;
+      try {
+        await api.patch(`/api/admin/users/${u.id}`, { ...householdTarget, isActive: !u.isActive });
+        toast(householdId ? (u.isActive ? 'Acceso suspendido' : 'Acceso restablecido') : (u.isActive ? 'Cuenta desactivada' : 'Cuenta activada'));
+      } catch (ex) { toast(ex.message, 'error'); }
       return redo();
     }
     const rs = e.target.closest('[data-reset]');
-    if (rs) { const u = byId(rs.dataset.reset); try { const r = await api.post(`/api/admin/users/${u.id}/send-reset`); toast(r.message); } catch (ex) { toast(ex.message, 'error'); } return; }
+    if (rs) { const u = byId(rs.dataset.reset); try { const r = await api.post(`/api/admin/users/${u.id}/send-reset`, householdTarget); toast(r.message); } catch (ex) { toast(ex.message, 'error'); } return; }
     const dl = e.target.closest('[data-del]');
     if (dl) {
       const u = byId(dl.dataset.del);
-      if (!(await confirmDialog({ title: 'Eliminar usuario', message: `Se eliminará la cuenta de ${u.name} (${u.email}) y TODOS sus datos (${u.txCount} movimientos). No se puede deshacer.`, confirmText: 'Eliminar usuario', danger: true }))) return;
-      try { await api.del(`/api/admin/users/${u.id}`); toast('Usuario eliminado'); } catch (ex) { toast(ex.message, 'error'); }
+      const title = householdId ? 'Quitar del hogar' : 'Eliminar usuario';
+      const message = householdId ? `${u.name} perderá el acceso al hogar. Su cuenta y el historial se conservan.`
+        : `Se eliminará la cuenta de ${u.name} (${u.email}) y TODOS sus datos (${u.txCount} movimientos). No se puede deshacer.`;
+      if (!(await confirmDialog({ title, message, confirmText: title, danger: true }))) return;
+      try { await api.del(`/api/admin/users/${u.id}`, householdTarget); toast(householdId ? 'Integrante retirado' : 'Usuario eliminado'); } catch (ex) { toast(ex.message, 'error'); }
       redo();
     }
   });

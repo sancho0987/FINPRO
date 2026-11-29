@@ -151,6 +151,19 @@ const transaction = z.object({
   memberId: z.union([c.id, z.null()]).optional(),
 });
 
+const supabaseTransaction = transaction.extend({
+  categoryId: c.id.optional(),
+  visibility: z.enum(['shared', 'personal']).optional(),
+  personalCategory: z.string().trim().max(60).optional(),
+  sourceType: transaction.shape.type.optional(),
+}).superRefine((body, ctx) => {
+  if (body.visibility === 'personal') {
+    if (body.categoryId || body.memberId) ctx.addIssue({ code: 'custom', path: ['categoryId'], message: 'Usa una categoría personal.' });
+  } else if (!body.categoryId || body.personalCategory) {
+    ctx.addIssue({ code: 'custom', path: ['categoryId'], message: 'Elige una categoría del hogar.' });
+  }
+});
+
 const txQuery = z.object({
   from: c.dateStr.optional(),
   to: c.dateStr.optional(),
@@ -189,4 +202,4 @@ const admin = {
     .refine((v) => v.role !== undefined || v.isActive !== undefined, 'No hay cambios para aplicar.'),
 };
 
-module.exports = { auth, settings, category, categoryBudgets, member, memberAvatar, avatar, transaction, txQuery, periodQuery, admin, CURRENCIES, ROLES };
+module.exports = { auth, settings, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, txQuery, periodQuery, admin, CURRENCIES, ROLES };

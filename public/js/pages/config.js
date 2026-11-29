@@ -9,6 +9,7 @@ const CURRENCIES = { COP: 'COP — Peso colombiano', USD: 'USD — Dólar estado
 
 export async function render({ root }) {
   const c = app.settings;
+  const householdId = app.householdId;
   const canManage = canManageHousehold();
   setHtml(root, html`
     <div class="page-head"><div><h1>Configuración</h1><p>Personaliza tu hogar, presupuestos y datos</p></div></div>
@@ -43,7 +44,9 @@ export async function render({ root }) {
       ${app.demoEnabled && !app.hasTransactions ? html`<div class="action-row"><div><b>Datos de ejemplo</b><span>Carga una familia y movimientos de muestra para explorar la app.</span></div><button class="btn btn-ghost btn-sm" type="button" id="demo">Cargar ejemplo</button></div>` : ''}
     </section>
     ${canManage ? html`<section class="panel danger-zone"><div class="panel-head"><h2>Zona de peligro</h2></div>
-      <div class="action-row"><div><b>Borrar todos mis datos</b><span>Elimina movimientos y miembros, y restablece categorías y configuración. No se puede deshacer.</span></div>
+      <div class="action-row"><div><b>${householdId ? 'Restablecer datos del hogar' : 'Borrar todos mis datos'}</b><span>${householdId
+        ? 'Elimina los movimientos compartidos y perfiles de gastos, y restablece categorías y configuración. Conserva los movimientos personales y las membresías.'
+        : 'Elimina movimientos y miembros, y restablece categorías y configuración. No se puede deshacer.'}</span></div>
         <button class="btn btn-danger" type="button" id="wipe">Borrar todo</button></div></section>` : ''}`);
 
   const form = $('#cfg-form', root);
@@ -81,8 +84,14 @@ export async function render({ root }) {
     const del = e.target.closest('[data-del-cat]'); if (del) return deleteCategory(app.categories.find((k) => String(k.id) === del.dataset.delCat));
     if (e.target.closest('#demo')) { try { await api.post('/api/data/demo', { today: new Date().toLocaleDateString('en-CA') }); toast('Datos de ejemplo cargados'); notifyChange(true); } catch (ex) { toast(ex.message, 'error'); } }
     if (e.target.closest('#wipe')) {
-      await passwordDialog({ title: 'Borrar todos los datos', message: 'Se eliminarán todos tus movimientos y miembros, y se restablecerán categorías y configuración. Confirma con tu contraseña.', confirmText: 'Borrar todo',
-        action: async (password) => { await api.post('/api/data/wipe', { password }); toast('Datos borrados'); app.period = null; notifyChange(true); } });
+      await passwordDialog({ title: householdId ? 'Restablecer hogar' : 'Borrar todos los datos', message: householdId
+        ? `Se borrarán los movimientos compartidos de «${c.householdName}». Esta acción es irreversible. Confirma con tu contraseña.`
+        : 'Se eliminarán todos tus movimientos y miembros, y se restablecerán categorías y configuración. Confirma con tu contraseña.',
+        confirmText: householdId ? 'Restablecer hogar' : 'Borrar todo',
+        action: async (password) => {
+          await api.post('/api/data/wipe', { password, ...(householdId ? { householdId } : {}) });
+          toast('Datos borrados'); app.period = null; notifyChange(true);
+        } });
     }
   });
 }

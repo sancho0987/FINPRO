@@ -35,12 +35,19 @@ async function submitForm(form, { rules, payload, call, onDone, successMsg }) {
 
 // ── Movimiento ──
 export function openTxModal(tx = null, defaults = {}) {
+  const personalMovements = app.personalMovements || tx?.visibility === 'personal';
+  if (app.sharedHouseholds && !app.householdId && !personalMovements) {
+    toast('Crea un hogar o únete a uno desde Familia para registrar movimientos.', 'error');
+    return;
+  }
   const editing = !!tx;
   const cats = app.categories;
   const incomeId = incomeCategory()?.id;
   const firstExpense = cats.find((c) => c.id !== incomeId) || cats[0];
   const initType = tx?.type || defaults.type || 'gasto';
   const initCat = tx?.categoryId || (initType === 'ingreso' ? incomeId : firstExpense?.id) || cats[0]?.id;
+  const initVisibility = tx?.visibility ||
+    (personalMovements && (!app.householdId || defaults.visibility === 'personal') ? 'personal' : 'shared');
   const m = openModal(html`${modalHead(editing ? 'Editar movimiento' : 'Nuevo movimiento')}
     <form id="tx-form" novalidate>
       <div class="form-error" hidden role="alert"></div>
@@ -49,13 +56,21 @@ export function openTxModal(tx = null, defaults = {}) {
           <label><input type="radio" name="type" value="gasto" class="is-gasto" ${raw(initType === 'gasto' ? 'checked' : '')}>Gasto</label>
           <label><input type="radio" name="type" value="ingreso" class="is-ingreso" ${raw(initType === 'ingreso' ? 'checked' : '')}>Ingreso</label>
         </div></div>
+      ${personalMovements ? (!editing && app.householdId
+        ? field('Visibilidad', 'tx-visibility', html`<select class="select" id="tx-visibility" name="visibility">
+            <option value="shared" ${raw(initVisibility === 'shared' ? 'selected' : '')}>Compartido con el hogar</option>
+            <option value="personal" ${raw(initVisibility === 'personal' ? 'selected' : '')}>Personal · solo yo</option></select>`)
+        : html`<p class="sub">${initVisibility === 'personal' ? 'Personal · solo yo' : 'Compartido con el hogar'}</p>`) : ''}
       ${field('Monto', 'tx-amount', html`<input class="input mono" id="tx-amount" name="amount" type="number" inputmode="decimal" min="0" step="0.01" placeholder="0" value="${tx?.amount ?? ''}" required>`)}
+      ${personalMovements ? html`<p class="sub" id="tx-currency"></p>` : ''}
       ${field('Descripción', 'tx-desc', html`<input class="input" id="tx-desc" name="description" maxlength="120" placeholder="Ej: Mercado de la semana" value="${tx?.description ?? ''}" required>`)}
-      <div class="form-row">
+      <div class="form-row" id="tx-shared" ${raw(initVisibility === 'personal' ? 'hidden' : '')}>
         ${field('Categoría', 'tx-cat', html`<select class="select" id="tx-cat" name="categoryId">${cats.map((c) => html`<option value="${c.id}" ${raw(c.id === initCat ? 'selected' : '')}>${c.emoji} ${c.name}</option>`)}</select>`)}
         ${field('Miembro', 'tx-mem', html`<select class="select" id="tx-mem" name="memberId"><option value="">Sin asignar</option>${app.members.map((mm) => html`<option value="${mm.id}" ${raw(mm.id === tx?.memberId ? 'selected' : '')}>${mm.emoji} ${mm.name}</option>`)}</select>`)}
       </div>
       <div class="tx-member-preview" id="tx-member-preview" aria-live="polite"></div>
+      ${personalMovements ? html`<div id="tx-personal" ${raw(initVisibility !== 'personal' ? 'hidden' : '')}>${field('Categoría personal (opcional)', 'tx-personal-category',
+        html`<input class="input" id="tx-personal-category" name="personalCategory" maxlength="60" value="${tx?.personalCategory || ''}">`)}</div>` : ''}
       ${field('Fecha', 'tx-date', html`<input class="input" id="tx-date" name="date" type="date" min="1990-01-01" max="2100-12-31" value="${tx?.date || defaults.date || todayStr()}" required>`)}
       ${field('Nota (opcional)', 'tx-note', html`<input class="input" id="tx-note" name="note" maxlength="300" placeholder="Detalles adicionales" value="${tx?.note ?? ''}">`)}
       <div class="modal-actions">
@@ -65,6 +80,7 @@ export function openTxModal(tx = null, defaults = {}) {
       </div>
     </form>`, { label: editing ? 'Editar movimiento' : 'Nuevo movimiento' });
   const form = $('#tx-form', m.el);
+  const visibility = () => form.elements.visibility?.value || initVisibility;
   const memberSelect = form.elements.memberId;
   const memberPreview = $('#tx-member-preview', m.el);
   const updateMemberPreview = () => {
@@ -73,6 +89,17 @@ export function openTxModal(tx = null, defaults = {}) {
   };
   memberSelect.addEventListener('change', updateMemberPreview);
   updateMemberPreview();
+  if (personalMovements) {
+    const paintVisibility = () => {
+      const personal = visibility() === 'personal';
+      $('#tx-shared', form).hidden = personal;
+      memberPreview.hidden = personal;
+      $('#tx-personal', form).hidden = !personal;
+      $('#tx-currency', form).textContent = personal ? 'Moneda personal · COP' : `Moneda del hogar · ${app.settings.currency}`;
+    };
+    form.elements.visibility?.addEventListener('change', paintVisibility);
+    paintVisibility();
+  }
   let catTouched = editing;
   form.elements.categoryId.addEventListener('change', () => { catTouched = true; });
   $$('input[name=type]', form).forEach((r) => r.addEventListener('change', () => {
@@ -92,8 +119,10 @@ export function openTxModal(tx = null, defaults = {}) {
         description: form.elements.description.value.trim(),
         note: form.elements.note.value.trim(),
         date: form.elements.date.value,
-        categoryId: form.elements.categoryId.value,
-        memberId: form.elements.memberId.value || null,
+        ...(editing && app.sharedHouseholds ? { sourceType: tx.type } : {}),
+        ...(visibility() === 'personal'
+          ? { visibility: 'personal', personalCategory: form.elements.personalCategory.value.trim() }
+          : { categoryId: form.elements.categoryId.value, memberId: form.elements.memberId.value || null }),
       }),
       call: (body) => (editing ? api.put(`/api/transactions/${tx.id}`, body) : api.post('/api/transactions', body)),
       successMsg: editing ? 'Movimiento actualizado' : 'Movimiento guardado',
@@ -107,7 +136,7 @@ export function openTxModal(tx = null, defaults = {}) {
 }
 
 export async function deleteTx(tx) {
-  const ok = await confirmDialog({ title: 'Eliminar movimiento', message: `Se eliminará “${tx.description}” por ${money(tx.amount)}. Esta acción no se puede deshacer.`, confirmText: 'Eliminar', danger: true });
+  const ok = await confirmDialog({ title: 'Eliminar movimiento', message: `Se eliminará “${tx.description}” por ${money(tx.amount, { currency: tx.visibility === 'personal' ? 'COP' : undefined })}. Esta acción no se puede deshacer.`, confirmText: 'Eliminar', danger: true });
   if (!ok) return false;
   try { await api.del(`/api/transactions/${tx.id}`); toast('Movimiento eliminado'); notifyChange(); return true; }
   catch (e) { toast(e.message, 'error'); return false; }

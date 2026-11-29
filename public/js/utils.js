@@ -27,8 +27,7 @@ let currency = 'COP';
 let fmtCache = {};
 export function setCurrency(c) { currency = c; fmtCache = {}; }
 export function getCurrency() { return currency; }
-export function money(n, { sign = false } = {}) {
-  const key = currency;
+export function money(n, { sign = false, currency: key = currency } = {}) {
   fmtCache[key] ||= new Intl.NumberFormat('es-CO', { style: 'currency', currency: key, minimumFractionDigits: 0, maximumFractionDigits: 2 });
   const v = Number(n) || 0;
   const s = fmtCache[key].format(Math.abs(v));

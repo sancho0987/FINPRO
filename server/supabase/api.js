@@ -2,11 +2,19 @@
 const { AppError, badRequest, conflict, notFound, forbidden } = require('../utils/errors');
 const { toCents, fromCents } = require('../utils/money');
 const { getPeriod, shiftPeriod, addDays, todayStr } = require('../utils/period');
-const { publicClient } = require('./client');
+const { z } = require('zod');
 const { authRequest } = require('./auth');
-const config = require('../config');
+const { createSupabase } = require('./client');
 const { validate } = require('../middleware/validate');
 const S = require('../validators/schemas');
+const { registerHouseholdRoutes, requireHousehold, requireCurrentHousehold, householdTarget } = require('./households');
+
+const defaultSettings = { name: 'Mi Familia', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 3000000 };
+const canManage = (req) => ['owner', 'admin'].includes(req.membershipRole);
+const visibilityQuery = S.txQuery.extend({ visibility: z.enum(['shared', 'personal']).optional() });
+const wipeBody = S.auth.confirmPassword.extend(householdTarget.shape);
+const manageMemberBody = S.admin.updateUser.safeExtend(householdTarget.shape);
+const reauthClaims = z.object({ session_id: z.uuid() });
 
 function check(result, message = 'No se pudo completar la operación.') {
   if (result.error) {
@@ -24,6 +32,7 @@ function rowCount(result, message) {
 }
 
 async function settingsRow(req) {
+  if (!req.householdId) return defaultSettings;
   const row = check(await req.supabase.from('households').select('*').eq('id', req.householdId).single(), 'No se pudo cargar la configuración.');
   return row;
 }
@@ -57,11 +66,14 @@ async function membersFor(req) {
     .map((m) => ({ id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {} }));
 }
 
-async function readTransactions(req, { from, to, type, categoryId, memberId, q, minAmount, maxAmount } = {}) {
+async function readTransactions(req, { from, to, type, categoryId, memberId, q, minAmount, maxAmount, visibility } = {}) {
+  if (visibility !== 'personal' && !req.householdId) return [];
   const rows = [];
   const pageSize = 1000;
   for (let offset = 0; ; offset += pageSize) {
-    let query = req.supabase.from('transactions').select('*').eq('household_id', req.householdId)
+    const source = req.supabase.from('transactions').select('*');
+    let query = (visibility === 'personal'
+      ? source.is('household_id', null).eq('created_by', req.user.id) : source.eq('household_id', req.householdId))
       .order('date', { ascending: true }).order('id', { ascending: true }).range(offset, offset + pageSize - 1);
     if (from) query = query.gte('date', from);
     if (to) query = query.lte('date', to);
@@ -80,7 +92,7 @@ async function readTransactions(req, { from, to, type, categoryId, memberId, q, 
 }
 
 async function decorateTransactions(req, rows, antLimit) {
-  const categoryIds = [...new Set(rows.map((r) => r.category_id))];
+  const categoryIds = [...new Set(rows.map((r) => r.category_id).filter(Boolean))];
   const memberIds = [...new Set(rows.map((r) => r.family_member_id).filter(Boolean))];
   const [catRows, memberRows] = await Promise.all([
     categoryIds.length ? req.supabase.from('categories').select('id,name,emoji,color,is_ant').eq('household_id', req.householdId).in('id', categoryIds) : { data: [], error: null },
@@ -89,11 +101,17 @@ async function decorateTransactions(req, rows, antLimit) {
   const cats = new Map(check(catRows, 'No se pudieron cargar las categorías relacionadas.').map((c) => [c.id, c]));
   const members = new Map(check(memberRows, 'No se pudieron cargar los miembros relacionados.').map((m) => [m.id, m]));
   return rows.map((t) => {
-    const c = cats.get(t.category_id);
+    const personal = t.household_id === null;
+    const c = personal
+      ? { id: null, name: t.personal_category || 'Sin categoría', emoji: '🔒', color: '#64748b' }
+      : cats.get(t.category_id);
     const m = t.family_member_id ? members.get(t.family_member_id) : null;
     return {
       id: t.id, type: t.type, amount: fromCents(t.amount_cents), description: t.description, note: t.note || '', date: t.date,
       categoryId: t.category_id, memberId: t.family_member_id,
+      visibility: personal ? 'personal' : 'shared', personalCategory: t.personal_category || '',
+      authorId: t.created_by, authorName: t.creator_name,
+      canEdit: t.created_by === req.user.id || (!personal && canManage(req)),
       category: c ? { id: c.id, name: c.name, emoji: c.emoji, color: c.color } : null,
       member: m ? { id: m.id, name: m.name, emoji: m.emoji, color: m.color, avatar: m.avatar || {} } : null,
       isAnt: t.type === 'gasto' && (!!c?.is_ant || (antLimit > 0 && t.amount_cents < antLimit)),
@@ -124,12 +142,17 @@ async function pageTransactions(req, filters = {}) {
 
 async function oneTransaction(req, id) {
   const cfg = await settingsRow(req);
-  const row = check(await req.supabase.from('transactions').select('*').eq('household_id', req.householdId).eq('id', id).maybeSingle(), 'No se pudo cargar el movimiento.');
+  const query = req.supabase.from('transactions').select('*').eq('id', id);
+  const row = check(await (req.householdId
+    ? query.or(`household_id.is.null,household_id.eq.${req.householdId}`)
+    : query.is('household_id', null)).maybeSingle(), 'No se pudo cargar el movimiento.');
   if (!row) return null;
   return (await decorateTransactions(req, [row], cfg.ant_limit_cents))[0];
 }
 
 async function validateReferences(req, body) {
+  if (body.visibility === 'personal') return;
+  if (!req.householdId) throw conflict('Primero crea un hogar o únete a uno desde Familia.');
   const cat = check(await req.supabase.from('categories').select('id').eq('household_id', req.householdId).eq('id', body.categoryId).maybeSingle());
   if (!cat) throw badRequest('La categoría elegida no existe.', { categoryId: 'La categoría elegida no existe.' });
   if (body.memberId) {
@@ -139,24 +162,42 @@ async function validateReferences(req, body) {
 }
 
 async function updateSupabaseTransaction(req, id, body, existing) {
-  if (existing.type !== body.type) {
-    check(await req.supabase.rpc('update_transaction', {
+  const personal = existing.visibility === 'personal';
+  if (body.sourceType && body.sourceType !== existing.type) {
+    throw conflict('El tipo del movimiento cambió. Abre el movimiento de nuevo.');
+  }
+  // Legacy shared rows have no creator_name. They still use migration 006
+  // for type switches and the existing RLS-protected update for edits.
+  const scoped = personal || existing.authorName != null;
+  if (scoped || existing.type !== body.type) {
+    const result = await req.supabase.rpc('update_transaction', {
       p_id: id,
       p_type: body.type,
-      p_category_id: body.categoryId,
+      p_category_id: body.categoryId || null,
       p_family_member_id: body.memberId || null,
       p_amount_cents: toCents(body.amount),
       p_description: body.description,
       p_note: body.note || '',
       p_occurred_on: body.date,
-    }), 'No se pudo cambiar el tipo del movimiento.');
+      ...(scoped ? {
+        p_household_id: personal ? null : req.householdId,
+        p_source_type: existing.type,
+        p_personal_category: personal ? body.personalCategory || null : null,
+      } : {}),
+    });
+    if (scoped && result.error?.code === 'P0002') {
+      throw conflict('El movimiento cambió o ya no está disponible. Recarga la lista.');
+    }
+    check(result, 'No se pudo actualizar el movimiento.');
     return;
   }
 
   const table = existing.type === 'ingreso' ? 'incomes' : 'expenses';
-  check(await req.supabase.from(table).update({ category_id: body.categoryId, family_member_id: body.memberId || null,
-    amount_cents: toCents(body.amount), description: body.description, note: body.note || '', occurred_on: body.date })
-    .eq('household_id', req.householdId).eq('id', id), 'No se pudo actualizar el movimiento.');
+  const query = req.supabase.from(table).update({ category_id: body.categoryId || null, family_member_id: body.memberId || null,
+    amount_cents: toCents(body.amount), description: body.description, note: body.note || '', occurred_on: body.date,
+  }).eq('id', id).eq('household_id', req.householdId);
+  const updated = check(await query.select('id').maybeSingle(), 'No se pudo actualizar el movimiento.');
+  if (!updated) throw conflict('El movimiento cambió o ya no está disponible. Recarga la lista.');
 }
 
 async function categoryRows(req, cfg, periodStart) {
@@ -243,17 +284,32 @@ async function authMe(req) {
   return { ...req.user, name: profile?.full_name || req.user.name, email: profile?.email || req.user.email, avatar: profile?.avatar || {} };
 }
 
-async function bootstrap(req, res) {
-  const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day);
-  const [user, categories, members, count] = await Promise.all([
-    authMe(req), categoriesFor(req, p.from), membersFor(req),
-    req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId),
-  ]);
-  res.json({ user, settings: settingsDto(cfg), categories, members, hasTransactions: !count.error && count.count > 0, demoEnabled: false,
-    householdId: req.householdId, householdRole: req.membershipRole });
+async function transactionAvailability(req) {
+  const probe = req.supabase.from('transactions').select('id,personal_category', { count: 'exact' }).limit(1);
+  const result = await (req.householdId ? probe.eq('household_id', req.householdId) : probe.is('household_id', null));
+  if (!result.error) return { personalMovements: true, hasTransactions: Boolean(req.householdId && result.count > 0) };
+  if (!req.householdId) return { personalMovements: false, hasTransactions: false };
+  const shared = await req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId);
+  return { personalMovements: false, hasTransactions: !shared.error && shared.count > 0 };
 }
 
-function makeRouterHandlers(router) {
+async function bootstrap(req, res) {
+  if (!req.householdId) {
+    const [user, availability] = await Promise.all([authMe(req), transactionAvailability(req)]);
+    return res.json({ user, settings: settingsDto(defaultSettings), categories: [], members: [],
+      ...availability, demoEnabled: false, sharedHouseholds: true, householdId: null, householdRole: null });
+  }
+  const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day);
+  const [user, categories, members, availability] = await Promise.all([
+    authMe(req), categoriesFor(req, p.from), membersFor(req), transactionAvailability(req),
+  ]);
+  res.json({ user, settings: settingsDto(cfg), categories, members, ...availability, demoEnabled: false,
+    sharedHouseholds: true, householdId: req.householdId, householdRole: req.membershipRole });
+}
+
+function makeRouterHandlers(router, { createSessionClient = createSupabase } = {}) {
+  registerHouseholdRoutes(router);
+  router.use(['/settings', '/categories', '/members', '/reports', '/admin', '/data/wipe'], requireHousehold);
   router.get('/bootstrap', bootstrap);
   router.get('/auth/me', async (req, res) => res.json({ user: await authMe(req) }));
   router.patch('/auth/me/avatar', validate('body', S.avatar), async (req, res) => {
@@ -328,34 +384,43 @@ function makeRouterHandlers(router) {
     res.json({ ok: true, keptTransactions: kept });
   });
 
-  router.get('/transactions', validate('query', S.txQuery), async (req, res) => res.json(await pageTransactions(req, req.valid.query)));
-  router.get('/transactions/export.csv', validate('query', S.txQuery), async (req, res) => {
+  router.get('/transactions', validate('query', visibilityQuery), async (req, res) => res.json(await pageTransactions(req, req.valid.query)));
+  router.get('/transactions/export.csv', validate('query', visibilityQuery), async (req, res) => {
     const cfg = await settingsRow(req); const rows = await readTransactions(req, req.valid.query); const decorated = await decorateTransactions(req, rows, cfg.ant_limit_cents);
-    const header = ['Fecha', 'Tipo', 'Descripción', 'Categoría', 'Miembro', 'Monto', 'Nota'];
-    const lines = decorated.map((t) => [t.date, t.type, t.description, t.category?.name, t.member?.name, t.amount.toFixed(2), t.note].map(csvCell).join(','));
+    const header = ['Fecha', 'Tipo', 'Descripción', 'Categoría', 'Miembro', 'Monto', 'Nota', 'Registrado por', 'Visibilidad'];
+    const lines = decorated.map((t) => [t.date, t.type, t.description, t.category?.name, t.member?.name,
+      t.amount.toFixed(2), t.note, t.authorName, t.visibility === 'personal' ? 'Personal' : 'Hogar'].map(csvCell).join(','));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="finpro-movimientos.csv"');
     res.send('\uFEFF' + [header.join(','), ...lines].join('\r\n'));
   });
   router.get('/transactions/:id', async (req, res) => {
     const t = await oneTransaction(req, req.params.id); if (!t) throw notFound('Movimiento no encontrado.'); res.json({ transaction: t });
   });
-  router.post('/transactions', validate('body', S.transaction), async (req, res) => {
+  router.post('/transactions', validate('body', S.supabaseTransaction), async (req, res) => {
     const b = req.valid.body; await validateReferences(req, b);
+    const personal = b.visibility === 'personal';
     const table = b.type === 'ingreso' ? 'incomes' : 'expenses';
-    const row = check(await req.supabase.from(table).insert({ household_id: req.householdId, category_id: b.categoryId, family_member_id: b.memberId || null,
+    const row = check(await req.supabase.from(table).insert({ household_id: personal ? null : req.householdId, category_id: b.categoryId || null,
+      family_member_id: b.memberId || null, ...(personal ? { personal_category: b.personalCategory || null } : {}),
       created_by: req.user.id, amount_cents: toCents(b.amount), description: b.description, note: b.note || '', occurred_on: b.date }).select('id').single(), 'No se pudo crear el movimiento.');
     res.status(201).json({ transaction: await oneTransaction(req, row.id) });
   });
-  router.put('/transactions/:id', validate('body', S.transaction), async (req, res) => {
-    const b = req.valid.body; await validateReferences(req, b);
+  router.put('/transactions/:id', validate('body', S.supabaseTransaction), async (req, res) => {
+    const b = req.valid.body;
     const existing = await oneTransaction(req, req.params.id); if (!existing) throw notFound('Movimiento no encontrado.');
+    if (!existing.canEdit) throw forbidden('Solo puedes editar tus movimientos del hogar.');
+    if ((b.visibility || 'shared') !== existing.visibility) throw badRequest('La visibilidad se elige al registrar el movimiento.');
+    await validateReferences(req, b);
     await updateSupabaseTransaction(req, req.params.id, b, existing);
     res.json({ transaction: await oneTransaction(req, req.params.id) });
   });
   router.delete('/transactions/:id', async (req, res) => {
     const t = await oneTransaction(req, req.params.id); if (!t) throw notFound('Movimiento no encontrado.');
+    if (!t.canEdit) throw forbidden('Solo puedes eliminar tus movimientos del hogar.');
     const table = t.type === 'ingreso' ? 'incomes' : 'expenses';
-    const removed = check(await req.supabase.from(table).delete().eq('household_id', req.householdId).eq('id', req.params.id).select('id'));
+    const query = req.supabase.from(table).delete().eq('id', req.params.id);
+    const removed = check(await (t.visibility === 'personal' ? query.is('household_id', null)
+      : query.eq('household_id', req.householdId)).select('id'));
     if (!removed.length) throw notFound('Movimiento no encontrado.'); res.json({ ok: true });
   });
 
@@ -374,28 +439,64 @@ function makeRouterHandlers(router) {
   });
 
   router.get('/data/export.json', async (req, res) => {
-    const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day); const [categories, members, rows, user] = await Promise.all([categoriesFor(req, p.from), membersFor(req), readTransactions(req), authMe(req)]);
-    const decorated = await decorateTransactions(req, rows, 0);
+    const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day);
+    const [categories, members, shared, personal, user] = await Promise.all([
+      req.householdId ? categoriesFor(req, p.from) : [], req.householdId ? membersFor(req) : [],
+      readTransactions(req), readTransactions(req, { visibility: 'personal' }), authMe(req),
+    ]);
+    const decorated = await decorateTransactions(req, [...shared, ...personal], 0);
     res.setHeader('Content-Disposition', 'attachment; filename="finpro-datos.json"');
     res.json({ exportedAt: new Date().toISOString(), user: { name: user.name, email: user.email, avatar: user.avatar }, settings: settingsDto(cfg), categories, members,
-      transactions: decorated.map((t) => ({ id: t.id, type: t.type, amount: t.amount, description: t.description, note: t.note, date: t.date, category: t.category?.name, member: t.member?.name || null })) });
+      transactions: decorated.map((t) => ({ id: t.id, type: t.type, amount: t.amount, description: t.description, note: t.note,
+        date: t.date, category: t.category?.name, member: t.member?.name || null, visibility: t.visibility, authorName: t.authorName })) });
   });
-  router.post('/data/wipe', validate('body', S.auth.confirmPassword), async (req, res) => {
+  router.post('/data/wipe', validate('body', wipeBody), requireCurrentHousehold, async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) throw forbidden('Solo el titular o un administrador puede borrar los datos del hogar.');
-    await authRequest('/token?grant_type=password', { body: { email: req.user.email, password: req.valid.body.password } });
-    check(await req.supabase.rpc('wipe_own_household'));
+    const { householdId, password } = req.valid.body;
+    const confirmed = await authRequest('/token?grant_type=password', { body: { email: req.user.email, password } })
+      .catch((error) => {
+        if (error.status === 401) throw badRequest('La contraseña actual es incorrecta.');
+        throw error;
+      });
+    const { access_token: accessToken } = confirmed;
+    if (confirmed.user?.id !== req.user.id || typeof accessToken !== 'string') {
+      throw forbidden('No se pudo confirmar la cuenta actual.');
+    }
+    try {
+      let claims;
+      try { claims = JSON.parse(Buffer.from(accessToken.split('.')[1] || '', 'base64url').toString('utf8')); }
+      catch { throw forbidden('No se pudo verificar la sesión de confirmación.'); }
+      const proof = reauthClaims.safeParse(claims);
+      if (!proof.success) throw forbidden('No se pudo verificar la sesión de confirmación.');
+      // Use the just-issued token, never the existing session cookie. PostgREST
+      // verifies its signature and SQL checks freshness and single use.
+      const result = await createSessionClient(accessToken).rpc('wipe_own_household', {
+        p_household_id: householdId, p_reauth_session_id: proof.data.session_id,
+      });
+      if (result.error?.code === 'PGRST202') {
+        throw new AppError(503, 'HOUSEHOLD_SCHEMA_UNAVAILABLE', 'El restablecimiento requiere la migración de hogares actualizada.');
+      }
+      check(result, 'No se pudo restablecer el hogar.');
+    } finally {
+      // Revoke only the temporary confirmation session, preserving the browser session.
+      await authRequest('/logout?scope=local', { accessToken, signal: AbortSignal.timeout(3000) }).catch(() => {});
+    }
     res.json({ ok: true });
   });
   router.post('/data/demo', (_req, _res) => { throw new AppError(410, 'DEMO_DISABLED', 'Los datos de ejemplo están desactivados; registra movimientos reales.'); });
 
   router.get('/admin/stats', async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) return failRls(res);
-    const [m, t, a] = await Promise.all([
+    const lastWeek = new Date(Date.now() - 7 * 86400000).toISOString();
+    const [m, t, a, active, recent] = await Promise.all([
       req.supabase.from('household_members').select('user_id', { count: 'exact', head: true }).eq('household_id', req.householdId),
       req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId),
-      req.supabase.from('household_members').select('user_id', { count: 'exact', head: true }).eq('household_id', req.householdId).eq('role', 'owner'),
+      req.supabase.from('household_members').select('user_id', { count: 'exact', head: true }).eq('household_id', req.householdId)
+        .eq('is_active', true).in('role', ['owner', 'admin']),
+      req.supabase.from('household_members').select('user_id', { count: 'exact', head: true }).eq('household_id', req.householdId).eq('is_active', true),
+      req.supabase.from('household_members').select('user_id', { count: 'exact', head: true }).eq('household_id', req.householdId).gte('joined_at', lastWeek),
     ]);
-    res.json({ stats: { users: m.count || 0, activeUsers: m.count || 0, admins: a.count || 0, transactions: t.count || 0, newLast7Days: 0 } });
+    res.json({ stats: { users: rowCount(m), activeUsers: rowCount(active), admins: rowCount(a), transactions: rowCount(t), newLast7Days: rowCount(recent) } });
   });
   router.get('/admin/users', validate('query', S.admin.listUsers), async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) return failRls(res);
@@ -407,14 +508,14 @@ function makeRouterHandlers(router) {
     const pageItems = filtered.slice((q.page - 1) * q.limit, q.page * q.limit);
     const items = await Promise.all(pageItems.map(async (m) => {
       const [tx, mem] = await Promise.all([
-        req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId),
+        req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId).eq('created_by', m.user_id),
         req.supabase.from('family_members').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId),
       ]);
       return { id: m.user_id, name: m.profiles?.full_name || '', email: m.profiles?.email || '', avatar: m.profiles?.avatar || {}, role: m.role === 'member' ? 'user' : 'admin', isOwner: m.role === 'owner', isActive: m.is_active, createdAt: m.joined_at, txCount: tx.count || 0, memberCount: mem.count || 0 };
     }));
     res.json({ items, total: filtered.length, page: q.page, limit: q.limit, pages: Math.max(1, Math.ceil(filtered.length / q.limit)), canManageAdmins: req.membershipRole === 'owner' });
   });
-  router.patch('/admin/users/:id', validate('body', S.admin.updateUser), async (req, res) => {
+  router.patch('/admin/users/:id', validate('body', manageMemberBody), requireCurrentHousehold, async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) return failRls(res);
     const targetId = req.params.id; const { role, isActive } = req.valid.body;
     if (targetId === req.user.id && (isActive === false || role === 'user')) throw conflict('No puedes desactivar tu propia cuenta ni quitarte permisos.');
@@ -428,7 +529,7 @@ function makeRouterHandlers(router) {
     const updated = check(await req.supabase.from('household_members').select('*').eq('household_id', req.householdId).eq('user_id', targetId).single());
     res.json({ user: { id: targetId, role: updated.role === 'member' ? 'user' : 'admin', isActive: updated.is_active } });
   });
-  router.delete('/admin/users/:id', async (req, res) => {
+  router.delete('/admin/users/:id', validate('body', householdTarget), requireCurrentHousehold, async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) return failRls(res);
     if (req.params.id === req.user.id) throw conflict('No puedes quitarte del hogar desde este panel.');
     const target = check(await req.supabase.from('household_members').select('user_id').eq('household_id', req.householdId).eq('user_id', req.params.id).maybeSingle());
@@ -436,7 +537,7 @@ function makeRouterHandlers(router) {
     await manageHouseholdMember(req, { userId: req.params.id, remove: true });
     res.json({ ok: true });
   });
-  router.post('/admin/users/:id/send-reset', async (req, res) => {
+  router.post('/admin/users/:id/send-reset', validate('body', householdTarget), requireCurrentHousehold, async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) return failRls(res);
     const profile = check(await req.supabase.from('profiles').select('email').eq('id', req.params.id).maybeSingle());
     if (!profile?.email) throw notFound('No se encontró el correo de ese usuario.');

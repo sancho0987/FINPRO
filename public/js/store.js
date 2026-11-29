@@ -2,12 +2,12 @@
 import { api } from './api.js';
 import { setCurrency, currentPeriod } from './utils.js';
 
-export const app = { user: null, settings: null, categories: [], members: [], householdId: null, householdRole: null, hasTransactions: false, demoEnabled: true, period: null };
+export const app = { user: null, settings: null, categories: [], members: [], householdId: null, householdRole: null, sharedHouseholds: false, personalMovements: false, hasTransactions: false, demoEnabled: true, period: null };
 export const bus = new EventTarget();
 
 // SQLite keeps each personal account's data isolated; Supabase scopes shared
 // settings to the selected household and grants edits only to its managers.
-export const canManageHousehold = () => !app.householdId || ['owner', 'admin'].includes(app.householdRole);
+export const canManageHousehold = () => !app.sharedHouseholds || ['owner', 'admin'].includes(app.householdRole);
 
 export async function loadMeta() {
   const b = await api.get('/api/bootstrap');
@@ -15,12 +15,15 @@ export async function loadMeta() {
   app.settings = b.settings;
   app.categories = b.categories;
   app.members = b.members;
+  const householdChanged = app.householdId !== (b.householdId || null);
   app.householdId = b.householdId || null;
   app.householdRole = b.householdRole || null;
+  app.sharedHouseholds = b.sharedHouseholds === true;
+  app.personalMovements = b.personalMovements === true;
   app.hasTransactions = b.hasTransactions;
   app.demoEnabled = b.demoEnabled !== false;
   setCurrency(b.settings.currency);
-  if (!app.period) app.period = currentPeriod(b.settings.cutoffDay);
+  if (!app.period || householdChanged) app.period = currentPeriod(b.settings.cutoffDay);
   return b;
 }
 

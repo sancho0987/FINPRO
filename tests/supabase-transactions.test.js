@@ -40,7 +40,7 @@ test('Supabase usa la RPC atómica al cambiar de ingreso a gasto', async () => {
 
 test('Supabase conserva la actualización directa cuando el tipo no cambia', async () => {
   const writes = [];
-  const query = { eq() { return this; }, then(resolve, reject) { return Promise.resolve({ data: null, error: null }).then(resolve, reject); } };
+  const query = { eq() { return this; }, select() { return this; }, async maybeSingle() { return { data: { id: 'movement-3' } }; } };
   const req = { householdId: 'house-1', supabase: {
     rpc: async () => { throw new Error('No debe llamar a la RPC si el tipo no cambia.'); },
     from: (table) => ({ update: (values) => { writes.push({ table, values }); return query; } }),
@@ -52,6 +52,39 @@ test('Supabase conserva la actualización directa cuando el tipo no cambia', asy
   assert.equal(writes[0].table, 'incomes');
   assert.equal(writes[0].values.amount_cents, 123456);
   assert.equal(writes[0].values.category_id, 'income-cat');
+});
+
+test('Supabase conserva la categoría privada en un cambio atómico de tipo', async () => {
+  const req = { householdId: null, supabase: {
+    rpc: async (name, args) => {
+      assert.equal(name, 'update_transaction');
+      assert.equal(args.p_category_id, null);
+      assert.equal(args.p_personal_category, 'Ahorro privado');
+      assert.equal(args.p_household_id, null);
+      assert.equal(args.p_source_type, 'gasto');
+      return { data: null };
+    },
+  } };
+  await updateSupabaseTransaction(req, 'movement-5',
+    body({ categoryId: null, visibility: 'personal', personalCategory: 'Ahorro privado' }),
+    { type: 'gasto', visibility: 'personal' });
+});
+
+test('Supabase envía la identidad del hogar y el tipo original en las ediciones compartidas', async () => {
+  let args;
+  const req = { householdId: 'house-1', supabase: { rpc: async (_name, data) => {
+    args = data;
+    return { data: null };
+  } } };
+  const existing = { type: 'gasto', visibility: 'shared', authorName: 'Titular' };
+  await updateSupabaseTransaction(req, 'movement-6', body({ sourceType: 'gasto' }), existing);
+  assert.equal(args.p_household_id, 'house-1');
+  assert.equal(args.p_source_type, 'gasto');
+  assert.equal(args.p_personal_category, null);
+  args = null;
+  await assert.rejects(updateSupabaseTransaction(req, 'movement-6', body({ sourceType: 'ingreso' }), existing),
+    (error) => error.status === 409);
+  assert.equal(args, null);
 });
 
 test('Supabase no reporta éxito si la RPC atómica devuelve error', async () => {

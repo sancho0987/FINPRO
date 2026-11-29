@@ -1,7 +1,7 @@
 'use strict';
 const config = require('../config');
 const { createSupabase } = require('./client');
-const { unauthorized, forbidden } = require('../utils/errors');
+const { unauthorized, AppError } = require('../utils/errors');
 
 const ACCESS_COOKIE = 'finpro_sb_at';
 const REFRESH_COOKIE = 'finpro_sb_rt';
@@ -46,17 +46,17 @@ async function loadSupabaseSession(req, res) {
   // Production intentionally permits one household per user (UNIQUE user_id).
   const membership = await db.from('household_members').select('household_id,role')
     .eq('user_id', user.id).eq('is_active', true).maybeSingle();
-  if (membership.error || !membership.data) return null;
+  if (membership.error) throw new AppError(502, 'HOUSEHOLD_LOOKUP', 'No se pudo comprobar tu hogar.');
   req.supabase = db;
-  req.householdId = membership.data.household_id;
-  req.membershipRole = membership.data.role;
+  req.householdId = membership.data?.household_id || null;
+  req.membershipRole = membership.data?.role || null;
   req.sessionId = null;
   req.user = {
     id: user.id,
     name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Usuario',
     userMetadata: user.user_metadata || {},
     email: user.email,
-    role: membership.data.role === 'owner' || membership.data.role === 'admin' ? 'admin' : 'user',
+    role: ['owner', 'admin'].includes(req.membershipRole) ? 'admin' : 'user',
     isActive: true,
     createdAt: user.created_at,
     lastLoginAt: user.last_sign_in_at,
