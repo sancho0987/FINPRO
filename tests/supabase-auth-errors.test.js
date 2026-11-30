@@ -32,7 +32,7 @@ test('Supabase email delivery errors are reported with an actionable message and
       assert.equal(error.code, 'AUTH_EMAIL_PROVIDER_UNCONFIGURED');
       assert.match(error.message, /SMTP personalizado/);
       return true;
-    },
+    }
   );
 
   assert.equal(logged.length, 1);
@@ -55,13 +55,10 @@ test('Supabase email rate limits return a specific retryable error', async (t) =
     json: async () => ({ code: 'over_email_send_rate_limit', msg: 'email rate limit exceeded' }),
   });
 
-  await assert.rejects(
-    authRequest('/signup', { body: { email: 'test@example.com', password: 'do-not-log-this' } }),
-    (error) => {
-      assert.equal(error.status, 429);
-      assert.equal(error.code, 'AUTH_EMAIL_RATE_LIMIT');
-      assert.match(error.message, /límite temporal/);
-      return true;
-    },
-  );
+  await assert.rejects(authRequest('/signup', { body: { email: 'test@example.com', password: 'do-not-log-this' } }), (error) => {
+    assert.equal(error.status, 429);
+    assert.equal(error.code, 'AUTH_EMAIL_RATE_LIMIT');
+    assert.match(error.message, /límite temporal/);
+    return true;
+  });
 });

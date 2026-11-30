@@ -35,14 +35,26 @@ test('the current Supabase router does not expose invitation or household-switch
   app.use((req, _res, next) => {
     req.householdId = 'home-1';
     req.user = { id: 'user-1' };
-    req.supabase = { from: () => { dbCalls++; throw new Error('No disabled feature should query Supabase.'); }, rpc: () => { dbCalls++; throw new Error('No disabled feature should call an RPC.'); } };
+    req.supabase = {
+      from: () => {
+        dbCalls++;
+        throw new Error('No disabled feature should query Supabase.');
+      },
+      rpc: () => {
+        dbCalls++;
+        throw new Error('No disabled feature should call an RPC.');
+      },
+    };
     next();
   });
   makeRouterHandlers(app);
   app.use((_req, res) => res.status(404).json({ error: 'not found' }));
   for (const [method, path] of [
-    ['get', '/invitations'], ['post', '/invitations'], ['delete', '/invitations/invite-id'],
-    ['post', '/invitations/accept'], ['post', '/households/select'],
+    ['get', '/invitations'],
+    ['post', '/invitations'],
+    ['delete', '/invitations/invite-id'],
+    ['post', '/invitations/accept'],
+    ['post', '/households/select'],
   ]) {
     const res = await request(app)[method](path).send({});
     assert.equal(res.status, 404);
@@ -56,7 +68,10 @@ test('the current Supabase router does not expose invitation or household-switch
     readFileSync('public/js/app.js', 'utf8'),
     readFileSync('public/js/auth.js', 'utf8'),
   ].join('\n');
-  assert.doesNotMatch(files, /household_invitations|create_household_invitation|accept_household_invitation|revoke_household_invitation|households\/select|data-invite-form/i);
+  assert.doesNotMatch(
+    files,
+    /household_invitations|create_household_invitation|accept_household_invitation|revoke_household_invitation|households\/select|data-invite-form/i
+  );
 });
 
 test('the production membership key remains unique per user', () => {
@@ -65,7 +80,9 @@ test('the production membership key remains unique per user', () => {
     'supabase/migrations/202611240006_atomic_transaction_update.sql',
     'supabase/migrations/202611240007_preserve_movements_on_account_delete.sql',
     'supabase/migrations/202611240008_role_permissions.sql',
-  ].map((file) => readFileSync(file, 'utf8')).join('\n');
+  ]
+    .map((file) => readFileSync(file, 'utf8'))
+    .join('\n');
   assert.match(sql, /unique \(user_id\)/i);
   assert.doesNotMatch(roleAndSafetyMigrations, /drop constraint household_members_user_id_key/i);
   assert.doesNotMatch(readFileSync('server/supabase/api.js', 'utf8'), /household_invitations|accept_household_invitation/i);

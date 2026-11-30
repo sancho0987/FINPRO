@@ -7,12 +7,30 @@ const { readFileSync } = require('node:fs');
 const { newUser, categoryId } = require('./helpers');
 
 const AVATAR = {
-  version: 1, appearance: 'feminine', skin: 'tan', hairStyle: 'curly', hairColor: '#a65324',
-  eyes: 'round', brows: 'arched', mouth: 'smile', accessory: 'glasses', clothing: 'hoodie', clothingColor: '#6b9fff',
+  version: 1,
+  appearance: 'feminine',
+  skin: 'tan',
+  hairStyle: 'curly',
+  hairColor: '#a65324',
+  eyes: 'round',
+  brows: 'arched',
+  mouth: 'smile',
+  accessory: 'glasses',
+  clothing: 'hoodie',
+  clothingColor: '#6b9fff',
 };
 const DEFAULT = {
-  version: 1, appearance: 'neutral', skin: 'medium', hairStyle: 'short', hairColor: '#38251f',
-  eyes: 'almond', brows: 'soft', mouth: 'smile', accessory: 'none', clothing: 'tee', clothingColor: '#4fd1a5',
+  version: 1,
+  appearance: 'neutral',
+  skin: 'medium',
+  hairStyle: 'short',
+  hairColor: '#38251f',
+  eyes: 'almond',
+  brows: 'soft',
+  mouth: 'smile',
+  accessory: 'none',
+  clothing: 'tee',
+  clothingColor: '#4fd1a5',
 };
 
 describe('Avatares personalizados', () => {
@@ -43,7 +61,9 @@ describe('Avatares personalizados', () => {
     assert.equal((await other.patch(`/api/members/${member.id}/avatar`).send(AVATAR)).status, 404);
 
     const category = await categoryId(a);
-    const tx = await a.post('/api/transactions').send({ type: 'gasto', amount: 1000, description: 'Café', note: '', date: '2026-11-01', categoryId: category, memberId: member.id });
+    const tx = await a
+      .post('/api/transactions')
+      .send({ type: 'gasto', amount: 1000, description: 'Café', note: '', date: '2026-11-01', categoryId: category, memberId: member.id });
     assert.equal(tx.status, 201, JSON.stringify(tx.body));
     assert.deepEqual(tx.body.transaction.member.avatar, AVATAR);
     const summary = await a.get('/api/reports/summary?year=2026&month=10&today=2026-11-24');
@@ -62,11 +82,14 @@ describe('Avatares personalizados', () => {
   });
 
   test('Supabase usa columnas aditivas y restringe actualizaciones por perfil u hogar', () => {
-    const migration = readFileSync('supabase/migrations/202611260001_family_avatars.sql', 'utf8');
+    const migration = readFileSync('supabase/migrations/202611260003_family_avatars.sql', 'utf8');
     const api = readFileSync('server/supabase/api.js', 'utf8');
     assert.match(migration, /add column if not exists avatar jsonb not null default '\{\}'::jsonb/i);
-    assert.ok(api.includes("profiles').update({ avatar: req.valid.body }).eq('id', req.user.id)"));
-    assert.ok(api.includes("family_members').update({ avatar: req.valid.body }).eq('household_id', req.householdId).eq('id', req.params.id)"));
+    assert.match(api, /profiles'\)\.update\(\{ avatar: req\.valid\.body \}\)\.eq\('id', req\.user\.id\)/);
+    assert.match(
+      api,
+      /family_members'\)\s*\.update\(\{ avatar: req\.valid\.body \}\)\s*\.eq\('household_id', req\.householdId\)\s*\.eq\('id', req\.params\.id\)/
+    );
     assert.doesNotMatch(migration, /drop\s+|delete\s+from|truncate\s+/i);
   });
 
@@ -79,7 +102,13 @@ describe('Avatares personalizados', () => {
     assert.match(editor, /button\.dataset\.avatarChoice === option\.dataset\.avatarChoice/);
     assert.match(avatarComponent, /<g fill="\$\{a\.hairColor\}">\$\{HAIR\[a\.hairStyle\]\}<\/g>/);
     assert.match(avatarComponent, /a\.appearance === 'masculine'[\s\S]*a\.appearance === 'feminine'/);
-    for (const file of ['public/js/pages/familia.js', 'public/js/pages/perfil.js', 'public/js/pages/usuarios.js', 'public/js/components/tx.js', 'public/js/pages/gastos.js']) {
+    for (const file of [
+      'public/js/pages/familia.js',
+      'public/js/pages/perfil.js',
+      'public/js/pages/usuarios.js',
+      'public/js/components/tx.js',
+      'public/js/pages/gastos.js',
+    ]) {
       assert.match(readFileSync(file, 'utf8'), /avatarMarkup/);
     }
   });

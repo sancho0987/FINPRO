@@ -23,7 +23,13 @@ test('el enrutador cancela la carga anterior y anuncia el estado de carga', () =
 });
 
 test('las páginas de datos reciben la señal de cancelación y el flujo de categoría conserva CATEGORY_IN_USE', () => {
-  for (const file of ['public/js/pages/dashboard.js', 'public/js/pages/gastos.js', 'public/js/pages/familia.js', 'public/js/pages/reportes.js', 'public/js/pages/usuarios.js']) {
+  for (const file of [
+    'public/js/pages/dashboard.js',
+    'public/js/pages/gastos.js',
+    'public/js/pages/familia.js',
+    'public/js/pages/reportes.js',
+    'public/js/pages/usuarios.js',
+  ]) {
     assert.match(source(file), /signal/);
   }
   assert.match(source('server/supabase/api.js'), /new AppError\(409, 'CATEGORY_IN_USE'/);

@@ -2,6 +2,7 @@
 const users = require('../models/users');
 const sessions = require('../models/sessions');
 const auth = require('../services/authService');
+const auditLogs = require('../models/auditLogs');
 const { notFound, conflict } = require('../utils/errors');
 const { id } = require('../validators/common');
 
@@ -30,6 +31,8 @@ exports.update = (req, res) => {
   if (losesAdmin && users.countActiveAdmins() <= 1) throw conflict('Debe existir al menos un administrador activo.');
   const updated = users.update(u.id, { role, isActive });
   if (isActive === false) sessions.destroyAllForUser(u.id);
+  if (role !== undefined) auditLogs.record({ userId: req.user.id, action: 'admin.user.role.update', targetType: 'user', targetId: u.id });
+  if (isActive !== undefined) auditLogs.record({ userId: req.user.id, action: 'admin.user.status.update', targetType: 'user', targetId: u.id });
   res.json({ user: users.publicUser(updated) });
 };
 
@@ -38,6 +41,7 @@ exports.remove = (req, res) => {
   if (u.id === req.user.id) throw conflict('No puedes eliminar tu propia cuenta desde el panel.');
   if (u.role === 'admin' && u.is_active && users.countActiveAdmins() <= 1) throw conflict('Debe existir al menos un administrador activo.');
   users.remove(u.id);
+  auditLogs.record({ userId: req.user.id, action: 'admin.member.remove', targetType: 'user', targetId: u.id });
   res.json({ ok: true });
 };
 

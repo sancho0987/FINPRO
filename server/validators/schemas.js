@@ -4,19 +4,21 @@ const c = require('./common');
 
 const CURRENCIES = ['COP', 'USD', 'EUR', 'MXN', 'ARS'];
 const ROLES = ['Titular', 'Adulto', 'Joven', 'Niño', 'Otro'];
-const avatar = z.object({
-  version: z.literal(1),
-  appearance: z.enum(['masculine', 'feminine', 'neutral']),
-  skin: z.enum(['light', 'fair', 'medium', 'tan', 'brown', 'deep']),
-  hairStyle: z.enum(['short', 'long', 'curly', 'coily', 'bob', 'buzz', 'bald']),
-  hairColor: z.enum(['#211814', '#38251f', '#a65324', '#e0b85b', '#8b5cf6', '#e879a9']),
-  eyes: z.enum(['almond', 'round', 'happy']),
-  brows: z.enum(['soft', 'straight', 'arched']),
-  mouth: z.enum(['smile', 'neutral', 'open']),
-  accessory: z.enum(['none', 'glasses', 'round-glasses', 'cap', 'beanie']),
-  clothing: z.enum(['tee', 'shirt', 'hoodie', 'sweater']),
-  clothingColor: z.enum(['#4fd1a5', '#6b9fff', '#f472b6', '#f0b84a', '#a78bfa', '#f07070', '#334155', '#f8fafc']),
-}).strict();
+const avatar = z
+  .object({
+    version: z.literal(1),
+    appearance: z.enum(['masculine', 'feminine', 'neutral']),
+    skin: z.enum(['light', 'fair', 'medium', 'tan', 'brown', 'deep']),
+    hairStyle: z.enum(['short', 'long', 'curly', 'coily', 'bob', 'buzz', 'bald']),
+    hairColor: z.enum(['#211814', '#38251f', '#a65324', '#e0b85b', '#8b5cf6', '#e879a9']),
+    eyes: z.enum(['almond', 'round', 'happy']),
+    brows: z.enum(['soft', 'straight', 'arched']),
+    mouth: z.enum(['smile', 'neutral', 'open']),
+    accessory: z.enum(['none', 'glasses', 'round-glasses', 'cap', 'beanie']),
+    clothing: z.enum(['tee', 'shirt', 'hoodie', 'sweater']),
+    clothingColor: z.enum(['#4fd1a5', '#6b9fff', '#f472b6', '#f0b84a', '#a78bfa', '#f07070', '#334155', '#f8fafc']),
+  })
+  .strict();
 
 const auth = {
   register: z.object({
@@ -46,8 +48,16 @@ const auth = {
 const settings = z.object({
   householdName: c.text('El nombre del hogar', 60),
   currency: z.enum(CURRENCIES, { message: 'Moneda no soportada.' }),
-  cutoffDay: z.number({ message: 'El día de corte debe ser un número.' }).int('El día de corte debe ser entero.').min(1, 'El día de corte va de 1 a 28.').max(28, 'El día de corte va de 1 a 28.'),
-  alertPct: z.number({ message: 'El porcentaje de alerta debe ser un número.' }).int('Debe ser un número entero.').min(50, 'La alerta va de 50% a 100%.').max(100, 'La alerta va de 50% a 100%.'),
+  cutoffDay: z
+    .number({ message: 'El día de corte debe ser un número.' })
+    .int('El día de corte debe ser entero.')
+    .min(1, 'El día de corte va de 1 a 28.')
+    .max(28, 'El día de corte va de 1 a 28.'),
+  alertPct: z
+    .number({ message: 'El porcentaje de alerta debe ser un número.' })
+    .int('Debe ser un número entero.')
+    .min(50, 'La alerta va de 50% a 100%.')
+    .max(100, 'La alerta va de 50% a 100%.'),
   antLimit: c.money('El límite de gasto hormiga', { allowZero: true }),
   // Opcional por compatibilidad con clientes ya instalados; la interfaz actual siempre lo envía.
   monthlyBudget: c.money('El presupuesto mensual', { allowZero: true }).optional(),
@@ -74,7 +84,6 @@ const member = z.object({
   color: c.color,
 });
 const memberAvatar = z.object({ avatar });
-
 
 const transaction = z.object({
   type: z.enum(['gasto', 'ingreso'], { message: 'Tipo inválido.' }),

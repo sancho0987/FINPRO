@@ -3,4 +3,7 @@ node_modules/
 data/*.db
 data/*.db-*
 *.log
+playwright-report/
+test-results/
+data/e2e.db*
 .DS_Store

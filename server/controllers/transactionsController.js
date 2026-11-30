@@ -3,6 +3,8 @@ const transactions = require('../models/transactions');
 const categories = require('../models/categories');
 const members = require('../models/members');
 const settings = require('../models/settings');
+const auditLogs = require('../models/auditLogs');
+const { getDb } = require('../db');
 const { toCents } = require('../utils/money');
 const { notFound, badRequest } = require('../utils/errors');
 const { id } = require('../validators/common');
@@ -44,7 +46,12 @@ exports.update = (req, res) => {
 };
 
 exports.remove = (req, res) => {
-  const changes = transactions.remove(req.user.id, pid(req));
+  const tid = pid(req);
+  let changes;
+  getDb().transaction(() => {
+    changes = transactions.remove(req.user.id, tid);
+    if (changes) auditLogs.record({ userId: req.user.id, action: 'transaction.delete', targetType: 'transaction', targetId: tid });
+  })();
   if (!changes) throw notFound('Movimiento no encontrado.');
   res.json({ ok: true });
 };

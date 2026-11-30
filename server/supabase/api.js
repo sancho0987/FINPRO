@@ -2,21 +2,35 @@
 const { AppError, badRequest, conflict, notFound, forbidden } = require('../utils/errors');
 const { toCents, fromCents } = require('../utils/money');
 const { getPeriod, shiftPeriod, addDays, todayStr } = require('../utils/period');
-const { publicClient } = require('./client');
 const { authRequest } = require('./auth');
-const config = require('../config');
 const { validate } = require('../middleware/validate');
 const S = require('../validators/schemas');
 
 function check(result, message = 'No se pudo completar la operación.') {
   if (result.error) {
     const status = result.status || (result.error.code === '42501' ? 403 : 400);
-    const msg = result.error.code === '23505' ? 'Ya existe un registro con esos datos.'
-      : result.error.code === '23503' ? 'La referencia seleccionada no existe o pertenece a otro hogar.'
-        : result.error.code === '42501' ? 'No tienes permiso para realizar esta operación.' : message;
+    const msg =
+      result.error.code === '23505'
+        ? 'Ya existe un registro con esos datos.'
+        : result.error.code === '23503'
+          ? 'La referencia seleccionada no existe o pertenece a otro hogar.'
+          : result.error.code === '42501'
+            ? 'No tienes permiso para realizar esta operación.'
+            : message;
     throw new AppError(status, 'SUPABASE_DATA', msg);
   }
   return result.data;
+}
+
+async function recordAudit(req, action, targetType, targetId = null) {
+  check(
+    await req.supabase.rpc('record_audit_event', {
+      p_action: action,
+      p_target_type: targetType,
+      p_target_id: targetId,
+    }),
+    'No se pudo registrar la auditoría.'
+  );
 }
 function rowCount(result, message) {
   if (result.error) check(result, message);
@@ -65,20 +79,35 @@ async function categoriesFor(req, periodStart) {
   const cats = check(catsResult, 'No se pudieron cargar las categorías.');
   const budgets = check(budgetResult, 'No se pudieron cargar los presupuestos.');
   const map = new Map(budgets.map((b) => [b.category_id, b.amount_cents]));
-  return cats.map((c) => ({ id: c.id, name: c.name, emoji: c.emoji, color: c.color, budget: fromCents(map.get(c.id) || 0), isAnt: c.is_ant, sortOrder: c.sort_order }));
+  return cats.map((c) => ({
+    id: c.id,
+    name: c.name,
+    emoji: c.emoji,
+    color: c.color,
+    budget: fromCents(map.get(c.id) || 0),
+    isAnt: c.is_ant,
+    sortOrder: c.sort_order,
+  }));
 }
 
 async function membersFor(req) {
-  return check(await req.supabase.from('family_members').select('*').eq('household_id', req.householdId).order('created_at'), 'No se pudieron cargar los miembros.')
-    .map((m) => ({ id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {} }));
+  return check(
+    await req.supabase.from('family_members').select('*').eq('household_id', req.householdId).order('created_at'),
+    'No se pudieron cargar los miembros.'
+  ).map((m) => ({ id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {} }));
 }
 
 async function readTransactions(req, { from, to, type, categoryId, memberId, q, minAmount, maxAmount } = {}) {
   const rows = [];
   const pageSize = 1000;
   for (let offset = 0; ; offset += pageSize) {
-    let query = req.supabase.from('transactions').select('*').eq('household_id', req.householdId)
-      .order('date', { ascending: true }).order('id', { ascending: true }).range(offset, offset + pageSize - 1);
+    let query = req.supabase
+      .from('transactions')
+      .select('*')
+      .eq('household_id', req.householdId)
+      .order('date', { ascending: true })
+      .order('id', { ascending: true })
+      .range(offset, offset + pageSize - 1);
     if (from) query = query.gte('date', from);
     if (to) query = query.lte('date', to);
     if (type) query = query.eq('type', type);
@@ -90,9 +119,12 @@ async function readTransactions(req, { from, to, type, categoryId, memberId, q, 
     if (page.length < pageSize) break;
   }
   const needle = q?.trim().toLocaleLowerCase();
-  return rows.filter((t) => (!needle || `${t.description} ${t.note || ''}`.toLocaleLowerCase().includes(needle))
-    && (minAmount === undefined || t.amount_cents >= toCents(Number(minAmount)))
-    && (maxAmount === undefined || t.amount_cents <= toCents(Number(maxAmount))));
+  return rows.filter(
+    (t) =>
+      (!needle || `${t.description} ${t.note || ''}`.toLocaleLowerCase().includes(needle)) &&
+      (minAmount === undefined || t.amount_cents >= toCents(Number(minAmount))) &&
+      (maxAmount === undefined || t.amount_cents <= toCents(Number(maxAmount)))
+  );
 }
 
 function sortTransactions(rows, sort, dir) {
@@ -105,23 +137,25 @@ function sortTransactions(rows, sort, dir) {
 }
 
 function isMissingTransactionPageRpc(error) {
-  return (error?.code === 'PGRST202' || error?.code === '42883')
-    && /get_transactions_page/i.test(error?.message || '');
+  return (error?.code === 'PGRST202' || error?.code === '42883') && /get_transactions_page/i.test(error?.message || '');
 }
 
 function isMissingMonthlyBudgetColumn(error) {
   // PostgREST can report a missing database column directly from PostgreSQL
   // (42703) or from its schema cache (PGRST204), depending on the operation.
-  return (error?.code === '42703' || error?.code === 'PGRST204')
-    && /monthly_budget_cents/i.test(error?.message || '');
+  return (error?.code === '42703' || error?.code === 'PGRST204') && /monthly_budget_cents/i.test(error?.message || '');
 }
 
 async function decorateTransactions(req, rows, antLimit) {
   const categoryIds = [...new Set(rows.map((r) => r.category_id))];
   const memberIds = [...new Set(rows.map((r) => r.family_member_id).filter(Boolean))];
   const [catRows, memberRows] = await Promise.all([
-    categoryIds.length ? req.supabase.from('categories').select('id,name,emoji,color,is_ant').eq('household_id', req.householdId).in('id', categoryIds) : { data: [], error: null },
-    memberIds.length ? req.supabase.from('family_members').select('id,name,emoji,color,avatar').eq('household_id', req.householdId).in('id', memberIds) : { data: [], error: null },
+    categoryIds.length
+      ? req.supabase.from('categories').select('id,name,emoji,color,is_ant').eq('household_id', req.householdId).in('id', categoryIds)
+      : { data: [], error: null },
+    memberIds.length
+      ? req.supabase.from('family_members').select('id,name,emoji,color,avatar').eq('household_id', req.householdId).in('id', memberIds)
+      : { data: [], error: null },
   ]);
   const cats = new Map(check(catRows, 'No se pudieron cargar las categorías relacionadas.').map((c) => [c.id, c]));
   const members = new Map(check(memberRows, 'No se pudieron cargar los miembros relacionados.').map((m) => [m.id, m]));
@@ -129,22 +163,32 @@ async function decorateTransactions(req, rows, antLimit) {
     const c = cats.get(t.category_id);
     const m = t.family_member_id ? members.get(t.family_member_id) : null;
     return {
-      id: t.id, type: t.type, amount: fromCents(t.amount_cents), description: t.description, note: t.note || '', date: t.date,
-      categoryId: t.category_id, memberId: t.family_member_id,
+      id: t.id,
+      type: t.type,
+      amount: fromCents(t.amount_cents),
+      description: t.description,
+      note: t.note || '',
+      date: t.date,
+      categoryId: t.category_id,
+      memberId: t.family_member_id,
       category: c ? { id: c.id, name: c.name, emoji: c.emoji, color: c.color } : null,
       member: m ? { id: m.id, name: m.name, emoji: m.emoji, color: m.color, avatar: m.avatar || {} } : null,
       isAnt: t.type === 'gasto' && (!!c?.is_ant || (antLimit > 0 && t.amount_cents < antLimit)),
-      createdAt: t.created_at, updatedAt: t.updated_at,
+      createdAt: t.created_at,
+      updatedAt: t.updated_at,
     };
   });
 }
 
 async function fallbackPageTransactions(req, cfg, filters, page, limit) {
   const rows = await readTransactions(req, filters);
-  const totals = rows.reduce((acc, row) => {
-    acc[row.type] += row.amount_cents;
-    return acc;
-  }, { gasto: 0, ingreso: 0 });
+  const totals = rows.reduce(
+    (acc, row) => {
+      acc[row.type] += row.amount_cents;
+      return acc;
+    },
+    { gasto: 0, ingreso: 0 }
+  );
   const ordered = sortTransactions(rows, filters.sort, filters.dir);
   const items = await decorateTransactions(req, ordered.slice((page - 1) * limit, page * limit), cfg.ant_limit_cents);
   return {
@@ -199,7 +243,10 @@ async function pageTransactions(req, filters = {}) {
 
 async function oneTransaction(req, id) {
   const cfg = await settingsRow(req);
-  const row = check(await req.supabase.from('transactions').select('*').eq('household_id', req.householdId).eq('id', id).maybeSingle(), 'No se pudo cargar el movimiento.');
+  const row = check(
+    await req.supabase.from('transactions').select('*').eq('household_id', req.householdId).eq('id', id).maybeSingle(),
+    'No se pudo cargar el movimiento.'
+  );
   if (!row) return null;
   return (await decorateTransactions(req, [row], cfg.ant_limit_cents))[0];
 }
@@ -215,23 +262,38 @@ async function validateReferences(req, body) {
 
 async function updateSupabaseTransaction(req, id, body, existing) {
   if (existing.type !== body.type) {
-    check(await req.supabase.rpc('update_transaction', {
-      p_id: id,
-      p_type: body.type,
-      p_category_id: body.categoryId,
-      p_family_member_id: body.memberId || null,
-      p_amount_cents: toCents(body.amount),
-      p_description: body.description,
-      p_note: body.note || '',
-      p_occurred_on: body.date,
-    }), 'No se pudo cambiar el tipo del movimiento.');
+    check(
+      await req.supabase.rpc('update_transaction', {
+        p_id: id,
+        p_type: body.type,
+        p_category_id: body.categoryId,
+        p_family_member_id: body.memberId || null,
+        p_amount_cents: toCents(body.amount),
+        p_description: body.description,
+        p_note: body.note || '',
+        p_occurred_on: body.date,
+      }),
+      'No se pudo cambiar el tipo del movimiento.'
+    );
     return;
   }
 
   const table = existing.type === 'ingreso' ? 'incomes' : 'expenses';
-  check(await req.supabase.from(table).update({ category_id: body.categoryId, family_member_id: body.memberId || null,
-    amount_cents: toCents(body.amount), description: body.description, note: body.note || '', occurred_on: body.date })
-    .eq('household_id', req.householdId).eq('id', id), 'No se pudo actualizar el movimiento.');
+  check(
+    await req.supabase
+      .from(table)
+      .update({
+        category_id: body.categoryId,
+        family_member_id: body.memberId || null,
+        amount_cents: toCents(body.amount),
+        description: body.description,
+        note: body.note || '',
+        occurred_on: body.date,
+      })
+      .eq('household_id', req.householdId)
+      .eq('id', id),
+    'No se pudo actualizar el movimiento.'
+  );
 }
 
 async function categoryRows(req, cfg, periodStart) {
@@ -250,41 +312,83 @@ async function categoryRows(req, cfg, periodStart) {
 async function summary(req, period) {
   const cfg = await settingsRow(req);
   const p = selectedPeriod(cfg, period.year, period.month);
-  const [rows, data] = await Promise.all([
-    readTransactions(req, { from: p.from, to: p.to }),
-    categoryRows(req, cfg, p.from),
-  ]);
+  const [rows, data] = await Promise.all([readTransactions(req, { from: p.from, to: p.to }), categoryRows(req, cfg, p.from)]);
   const spent = rows.filter((r) => r.type === 'gasto').reduce((s, r) => s + r.amount_cents, 0);
   const income = rows.filter((r) => r.type === 'ingreso').reduce((s, r) => s + r.amount_cents, 0);
-  const catMap = new Map(data.cats.map((c) => [c.id, { id: c.id, name: c.name, emoji: c.emoji, color: c.color, isAnt: c.is_ant,
-    budgetCents: data.budgets.get(c.id) || 0, spent: 0, income: 0, count: 0 }]));
-  const memMap = new Map(data.members.map((m) => [m.id, { id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {}, spent: 0, count: 0 }]));
-  let unassignedCents = 0, unassignedCount = 0, antCents = 0, antCount = 0;
+  const catMap = new Map(
+    data.cats.map((c) => [
+      c.id,
+      { id: c.id, name: c.name, emoji: c.emoji, color: c.color, isAnt: c.is_ant, budgetCents: data.budgets.get(c.id) || 0, spent: 0, income: 0, count: 0 },
+    ])
+  );
+  const memMap = new Map(
+    data.members.map((m) => [m.id, { id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {}, spent: 0, count: 0 }])
+  );
+  let unassignedCents = 0,
+    unassignedCount = 0,
+    antCents = 0,
+    antCount = 0;
   for (const t of rows) {
     const c = catMap.get(t.category_id);
-    if (c) { if (t.type === 'gasto') c.spent += t.amount_cents; else c.income += t.amount_cents; c.count++; }
+    if (c) {
+      if (t.type === 'gasto') c.spent += t.amount_cents;
+      else c.income += t.amount_cents;
+      c.count++;
+    }
     if (t.type === 'gasto') {
       const m = memMap.get(t.family_member_id);
-      if (m) { m.spent += t.amount_cents; m.count++; }
-      else if (!t.family_member_id) { unassignedCents += t.amount_cents; unassignedCount++; }
-      if (c?.isAnt || (cfg.ant_limit_cents > 0 && t.amount_cents < cfg.ant_limit_cents)) { antCents += t.amount_cents; antCount++; }
+      if (m) {
+        m.spent += t.amount_cents;
+        m.count++;
+      } else if (!t.family_member_id) {
+        unassignedCents += t.amount_cents;
+        unassignedCount++;
+      }
+      if (c?.isAnt || (cfg.ant_limit_cents > 0 && t.amount_cents < cfg.ant_limit_cents)) {
+        antCents += t.amount_cents;
+        antCount++;
+      }
     }
   }
   const categoryBudgetTotal = [...catMap.values()].reduce((s, c) => s + c.budgetCents, 0);
   const { monthlyBudgetCents, budgetTotalCents } = budgetTotals(cfg, categoryBudgetTotal);
-  const byCategory = [...catMap.values()].map((c) => ({ id: c.id, name: c.name, emoji: c.emoji, color: c.color, isAnt: c.isAnt,
-    budget: fromCents(c.budgetCents), spent: fromCents(c.spent), income: fromCents(c.income), count: c.count }));
+  const byCategory = [...catMap.values()].map((c) => ({
+    id: c.id,
+    name: c.name,
+    emoji: c.emoji,
+    color: c.color,
+    isAnt: c.isAnt,
+    budget: fromCents(c.budgetCents),
+    spent: fromCents(c.spent),
+    income: fromCents(c.income),
+    count: c.count,
+  }));
   const byMember = [...memMap.values()].map((m) => ({ ...m, spent: fromCents(m.spent) }));
   const end = period.today && period.today >= p.from && period.today <= p.to ? period.today : p.to;
   const start = addDays(end, -13);
   const dailyMap = new Map();
   for (const t of rows) if (t.type === 'gasto' && t.date >= start && t.date <= end) dailyMap.set(t.date, (dailyMap.get(t.date) || 0) + t.amount_cents);
-  const daily = Array.from({ length: 14 }, (_, i) => { const date = addDays(start, i); return { date, amount: fromCents(dailyMap.get(date) || 0) }; });
+  const daily = Array.from({ length: 14 }, (_, i) => {
+    const date = addDays(start, i);
+    return { date, amount: fromCents(dailyMap.get(date) || 0) };
+  });
   return {
-    period: { from: p.from, to: p.to, year: p.year, month: p.month }, budgetTotal: fromCents(budgetTotalCents), monthlyBudget: fromCents(monthlyBudgetCents), categoryBudgetTotal: fromCents(categoryBudgetTotal), spent: fromCents(spent), income: fromCents(income),
-    balance: fromCents(income - spent), available: budgetTotalCents ? fromCents(budgetTotalCents - spent) : null, pct: budgetTotalCents ? Math.round(spent / budgetTotalCents * 100) : null,
-    txCount: rows.length, antTotal: fromCents(antCents), antCount, byCategory, byMember,
-    unassigned: { spent: fromCents(unassignedCents), count: unassignedCount }, daily,
+    period: { from: p.from, to: p.to, year: p.year, month: p.month },
+    budgetTotal: fromCents(budgetTotalCents),
+    monthlyBudget: fromCents(monthlyBudgetCents),
+    categoryBudgetTotal: fromCents(categoryBudgetTotal),
+    spent: fromCents(spent),
+    income: fromCents(income),
+    balance: fromCents(income - spent),
+    available: budgetTotalCents ? fromCents(budgetTotalCents - spent) : null,
+    pct: budgetTotalCents ? Math.round((spent / budgetTotalCents) * 100) : null,
+    txCount: rows.length,
+    antTotal: fromCents(antCents),
+    antCount,
+    byCategory,
+    byMember,
+    unassigned: { spent: fromCents(unassignedCents), count: unassignedCount },
+    daily,
   };
 }
 
@@ -297,20 +401,38 @@ function csvCell(v) {
 const failRls = (res) => res.status(403).json({ error: { code: 'FORBIDDEN', message: 'No tienes permiso para realizar esta acción.' } });
 
 async function manageHouseholdMember(req, { userId, role = null, isActive = null, remove = false }) {
-  check(await req.supabase.rpc('manage_household_member', {
-    p_household_id: req.householdId,
-    p_user_id: userId,
-    p_role: role,
-    p_is_active: isActive,
-    p_remove: remove,
-  }), 'No se pudo actualizar la membresía del hogar.');
+  check(
+    await req.supabase.rpc('manage_household_member', {
+      p_household_id: req.householdId,
+      p_user_id: userId,
+      p_role: role,
+      p_is_active: isActive,
+      p_remove: remove,
+    }),
+    'No se pudo actualizar la membresía del hogar.'
+  );
 }
 
 async function createCategory(req, body) {
-  const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day);
-  const cat = check(await req.supabase.from('categories').insert({ household_id: req.householdId, name: body.name, emoji: body.emoji, color: body.color, is_ant: !!body.isAnt })
-    .select('*').single(), 'No se pudo crear la categoría.');
-  if (body.budget > 0) check(await req.supabase.from('budgets').upsert({ household_id: req.householdId, category_id: cat.id, period_start: p.from, amount_cents: toCents(body.budget) }, { onConflict: 'household_id,category_id,period_start' }));
+  const cfg = await settingsRow(req);
+  const p = currentPeriod(cfg.cutoff_day);
+  const cat = check(
+    await req.supabase
+      .from('categories')
+      .insert({ household_id: req.householdId, name: body.name, emoji: body.emoji, color: body.color, is_ant: !!body.isAnt })
+      .select('*')
+      .single(),
+    'No se pudo crear la categoría.'
+  );
+  if (body.budget > 0)
+    check(
+      await req.supabase
+        .from('budgets')
+        .upsert(
+          { household_id: req.householdId, category_id: cat.id, period_start: p.from, amount_cents: toCents(body.budget) },
+          { onConflict: 'household_id,category_id,period_start' }
+        )
+    );
   return cat;
 }
 
@@ -320,21 +442,35 @@ async function authMe(req) {
 }
 
 async function bootstrap(req, res) {
-  const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day);
+  const cfg = await settingsRow(req);
+  const p = currentPeriod(cfg.cutoff_day);
   const [user, categories, members, count] = await Promise.all([
-    authMe(req), categoriesFor(req, p.from), membersFor(req),
+    authMe(req),
+    categoriesFor(req, p.from),
+    membersFor(req),
     req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId),
   ]);
-  res.json({ user, settings: settingsDto(cfg), categories, members, hasTransactions: !count.error && count.count > 0, demoEnabled: false,
-    householdId: req.householdId, householdRole: req.membershipRole });
+  res.json({
+    user,
+    settings: settingsDto(cfg),
+    categories,
+    members,
+    hasTransactions: !count.error && count.count > 0,
+    demoEnabled: false,
+    householdId: req.householdId,
+    householdRole: req.membershipRole,
+  });
 }
 
 function makeRouterHandlers(router) {
   router.get('/bootstrap', bootstrap);
   router.get('/auth/me', async (req, res) => res.json({ user: await authMe(req) }));
   router.patch('/auth/me/avatar', validate('body', S.avatar), async (req, res) => {
-    const updated = check(await req.supabase.from('profiles').update({ avatar: req.valid.body }).eq('id', req.user.id).select('avatar').single(), 'No se pudo guardar tu avatar.');
-    res.json({ user: { ...await authMe(req), avatar: updated.avatar } });
+    const updated = check(
+      await req.supabase.from('profiles').update({ avatar: req.valid.body }).eq('id', req.user.id).select('avatar').single(),
+      'No se pudo guardar tu avatar.'
+    );
+    res.json({ user: { ...(await authMe(req)), avatar: updated.avatar } });
   });
   router.get('/settings', async (req, res) => res.json({ settings: settingsDto(await settingsRow(req)) }));
   router.put('/settings', validate('body', S.settings), async (req, res) => {
@@ -352,43 +488,76 @@ function makeRouterHandlers(router) {
       delete changes.monthly_budget_cents;
       updated = await req.supabase.from('households').update(changes).eq('id', req.householdId).select('*').single();
     }
-    res.json({ settings: settingsDto(check(updated, 'No se pudo actualizar la configuración.')) });
+    const saved = check(updated, 'No se pudo actualizar la configuración.');
+    await recordAudit(req, 'settings.update', 'household', req.householdId);
+    res.json({ settings: settingsDto(saved) });
   });
 
   router.get('/categories', async (req, res) => {
-    const cfg = await settingsRow(req); const p = selectedPeriod(cfg, req.query.year, req.query.month);
+    const cfg = await settingsRow(req);
+    const p = selectedPeriod(cfg, req.query.year, req.query.month);
     res.json({ categories: await categoriesFor(req, p.from) });
   });
   router.post('/categories', validate('body', S.category), async (req, res) => {
-    const cat = await createCategory(req, req.valid.body); const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day);
+    const cat = await createCategory(req, req.valid.body);
+    const cfg = await settingsRow(req);
+    const p = currentPeriod(cfg.cutoff_day);
     res.status(201).json({ category: (await categoriesFor(req, p.from)).find((c) => c.id === cat.id) });
   });
   router.put('/categories/budgets', validate('body', S.categoryBudgets), async (req, res) => {
-    const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day);
-    const rows = req.valid.body.budgets.map((b) => ({ household_id: req.householdId, category_id: b.id, period_start: p.from, amount_cents: toCents(b.budget) }));
+    const cfg = await settingsRow(req);
+    const p = currentPeriod(cfg.cutoff_day);
+    const rows = req.valid.body.budgets.map((b) => ({
+      household_id: req.householdId,
+      category_id: b.id,
+      period_start: p.from,
+      amount_cents: toCents(b.budget),
+    }));
     check(await req.supabase.from('budgets').upsert(rows, { onConflict: 'household_id,category_id,period_start' }), 'No se pudieron guardar los presupuestos.');
     res.json({ categories: await categoriesFor(req, p.from) });
   });
   router.put('/categories/:id', validate('body', S.category), async (req, res) => {
-    const { id } = req.params; const b = req.valid.body;
-    const updated = check(await req.supabase.from('categories').update({ name: b.name, emoji: b.emoji, color: b.color, is_ant: !!b.isAnt }).eq('household_id', req.householdId).eq('id', id).select('id').maybeSingle(), 'No se pudo actualizar la categoría.');
+    const { id } = req.params;
+    const b = req.valid.body;
+    const updated = check(
+      await req.supabase
+        .from('categories')
+        .update({ name: b.name, emoji: b.emoji, color: b.color, is_ant: !!b.isAnt })
+        .eq('household_id', req.householdId)
+        .eq('id', id)
+        .select('id')
+        .maybeSingle(),
+      'No se pudo actualizar la categoría.'
+    );
     if (!updated) throw notFound('Categoría no encontrada.');
-    const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day);
-    if (b.budget !== undefined) check(await req.supabase.from('budgets').upsert({ household_id: req.householdId, category_id: id, period_start: p.from, amount_cents: toCents(b.budget) }, { onConflict: 'household_id,category_id,period_start' }));
+    const cfg = await settingsRow(req);
+    const p = currentPeriod(cfg.cutoff_day);
+    if (b.budget !== undefined)
+      check(
+        await req.supabase
+          .from('budgets')
+          .upsert(
+            { household_id: req.householdId, category_id: id, period_start: p.from, amount_cents: toCents(b.budget) },
+            { onConflict: 'household_id,category_id,period_start' }
+          )
+      );
     res.json({ category: (await categoriesFor(req, p.from)).find((c) => c.id === id) });
   });
   router.delete('/categories/:id', async (req, res) => {
     const id = req.params.id;
-    const used = rowCount(await req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId).eq('category_id', id));
+    const used = rowCount(
+      await req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId).eq('category_id', id)
+    );
     const categoryCount = rowCount(await req.supabase.from('categories').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId));
     if (categoryCount <= 1) throw conflict('Debes conservar al menos una categoría.');
-    let target = null;
     if (used) {
-      target = req.query.reassignTo;
-      if (!target || target === id) throw new AppError(409, 'CATEGORY_IN_USE', `Esta categoría tiene ${used} movimiento(s). Elige otra categoría a la cual moverlos.`);
+      const target = req.query.reassignTo;
+      if (!target || target === id)
+        throw new AppError(409, 'CATEGORY_IN_USE', `Esta categoría tiene ${used} movimiento(s). Elige otra categoría a la cual moverlos.`);
       const found = check(await req.supabase.from('categories').select('id').eq('household_id', req.householdId).eq('id', target).maybeSingle());
       if (!found) throw badRequest('La categoría de destino no existe.');
-      for (const table of ['incomes', 'expenses']) check(await req.supabase.from(table).update({ category_id: target }).eq('household_id', req.householdId).eq('category_id', id));
+      for (const table of ['incomes', 'expenses'])
+        check(await req.supabase.from(table).update({ category_id: target }).eq('household_id', req.householdId).eq('category_id', id));
     }
     check(await req.supabase.from('categories').delete().eq('household_id', req.householdId).eq('id', id));
     res.json({ ok: true, moved: used });
@@ -396,21 +565,52 @@ function makeRouterHandlers(router) {
 
   router.get('/members', async (req, res) => res.json({ members: await membersFor(req) }));
   router.post('/members', validate('body', S.member), async (req, res) => {
-    const b = req.valid.body; const m = check(await req.supabase.from('family_members').insert({ household_id: req.householdId, name: b.name, role: b.role, emoji: b.emoji, color: b.color }).select('*').single());
+    const b = req.valid.body;
+    const m = check(
+      await req.supabase
+        .from('family_members')
+        .insert({ household_id: req.householdId, name: b.name, role: b.role, emoji: b.emoji, color: b.color })
+        .select('*')
+        .single()
+    );
     res.status(201).json({ member: { id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {} } });
   });
   router.put('/members/:id', validate('body', S.member), async (req, res) => {
-    const b = req.valid.body; const m = check(await req.supabase.from('family_members').update({ name: b.name, role: b.role, emoji: b.emoji, color: b.color }).eq('household_id', req.householdId).eq('id', req.params.id).select('*').maybeSingle());
+    const b = req.valid.body;
+    const m = check(
+      await req.supabase
+        .from('family_members')
+        .update({ name: b.name, role: b.role, emoji: b.emoji, color: b.color })
+        .eq('household_id', req.householdId)
+        .eq('id', req.params.id)
+        .select('*')
+        .maybeSingle()
+    );
     if (!m) throw notFound('Miembro no encontrado.');
     res.json({ member: { id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {} } });
   });
   router.patch('/members/:id/avatar', validate('body', S.avatar), async (req, res) => {
-    const m = check(await req.supabase.from('family_members').update({ avatar: req.valid.body }).eq('household_id', req.householdId).eq('id', req.params.id).select('*').maybeSingle(), 'No se pudo guardar el avatar.');
+    const m = check(
+      await req.supabase
+        .from('family_members')
+        .update({ avatar: req.valid.body })
+        .eq('household_id', req.householdId)
+        .eq('id', req.params.id)
+        .select('*')
+        .maybeSingle(),
+      'No se pudo guardar el avatar.'
+    );
     if (!m) throw notFound('Miembro no encontrado.');
     res.json({ member: { id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {} } });
   });
   router.delete('/members/:id', async (req, res) => {
-    const kept = rowCount(await req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId).eq('family_member_id', req.params.id));
+    const kept = rowCount(
+      await req.supabase
+        .from('transactions')
+        .select('id', { count: 'exact', head: true })
+        .eq('household_id', req.householdId)
+        .eq('family_member_id', req.params.id)
+    );
     const removed = check(await req.supabase.from('family_members').delete().eq('household_id', req.householdId).eq('id', req.params.id).select('id'));
     if (!removed.length) throw notFound('Miembro no encontrado.');
     res.json({ ok: true, keptTransactions: kept });
@@ -418,63 +618,118 @@ function makeRouterHandlers(router) {
 
   router.get('/transactions', validate('query', S.txQuery), async (req, res) => res.json(await pageTransactions(req, req.valid.query)));
   router.get('/transactions/export.csv', validate('query', S.txQuery), async (req, res) => {
-    const cfg = await settingsRow(req); const rows = await readTransactions(req, req.valid.query); const decorated = await decorateTransactions(req, rows, cfg.ant_limit_cents);
+    const cfg = await settingsRow(req);
+    const rows = await readTransactions(req, req.valid.query);
+    const decorated = await decorateTransactions(req, rows, cfg.ant_limit_cents);
     const header = ['Fecha', 'Tipo', 'Descripción', 'Categoría', 'Miembro', 'Monto', 'Nota'];
     const lines = decorated.map((t) => [t.date, t.type, t.description, t.category?.name, t.member?.name, t.amount.toFixed(2), t.note].map(csvCell).join(','));
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="finpro-movimientos.csv"');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="finpro-movimientos.csv"');
     res.send('\uFEFF' + [header.join(','), ...lines].join('\r\n'));
   });
   router.get('/transactions/:id', async (req, res) => {
-    const t = await oneTransaction(req, req.params.id); if (!t) throw notFound('Movimiento no encontrado.'); res.json({ transaction: t });
+    const t = await oneTransaction(req, req.params.id);
+    if (!t) throw notFound('Movimiento no encontrado.');
+    res.json({ transaction: t });
   });
   router.post('/transactions', validate('body', S.transaction), async (req, res) => {
-    const b = req.valid.body; await validateReferences(req, b);
+    const b = req.valid.body;
+    await validateReferences(req, b);
     const table = b.type === 'ingreso' ? 'incomes' : 'expenses';
-    const row = check(await req.supabase.from(table).insert({ household_id: req.householdId, category_id: b.categoryId, family_member_id: b.memberId || null,
-      created_by: req.user.id, amount_cents: toCents(b.amount), description: b.description, note: b.note || '', occurred_on: b.date }).select('id').single(), 'No se pudo crear el movimiento.');
+    const row = check(
+      await req.supabase
+        .from(table)
+        .insert({
+          household_id: req.householdId,
+          category_id: b.categoryId,
+          family_member_id: b.memberId || null,
+          created_by: req.user.id,
+          amount_cents: toCents(b.amount),
+          description: b.description,
+          note: b.note || '',
+          occurred_on: b.date,
+        })
+        .select('id')
+        .single(),
+      'No se pudo crear el movimiento.'
+    );
     res.status(201).json({ transaction: await oneTransaction(req, row.id) });
   });
   router.put('/transactions/:id', validate('body', S.transaction), async (req, res) => {
-    const b = req.valid.body; await validateReferences(req, b);
-    const existing = await oneTransaction(req, req.params.id); if (!existing) throw notFound('Movimiento no encontrado.');
+    const b = req.valid.body;
+    await validateReferences(req, b);
+    const existing = await oneTransaction(req, req.params.id);
+    if (!existing) throw notFound('Movimiento no encontrado.');
     await updateSupabaseTransaction(req, req.params.id, b, existing);
     res.json({ transaction: await oneTransaction(req, req.params.id) });
   });
   router.delete('/transactions/:id', async (req, res) => {
-    const t = await oneTransaction(req, req.params.id); if (!t) throw notFound('Movimiento no encontrado.');
+    const t = await oneTransaction(req, req.params.id);
+    if (!t) throw notFound('Movimiento no encontrado.');
     const table = t.type === 'ingreso' ? 'incomes' : 'expenses';
     const removed = check(await req.supabase.from(table).delete().eq('household_id', req.householdId).eq('id', req.params.id).select('id'));
-    if (!removed.length) throw notFound('Movimiento no encontrado.'); res.json({ ok: true });
+    if (!removed.length) throw notFound('Movimiento no encontrado.');
+    await recordAudit(req, 'transaction.delete', 'transaction', req.params.id);
+    res.json({ ok: true });
   });
 
   router.get('/reports/summary', validate('query', S.periodQuery), async (req, res) => res.json(await summary(req, req.valid.query)));
   router.get('/reports/monthly', validate('query', S.periodQuery), async (req, res) => {
-    const q = req.valid.query; const cfg = await settingsRow(req); const first = shiftPeriod(q.year, q.month, 1 - q.months, cfg.cutoff_day); const last = getPeriod(q.year, q.month, cfg.cutoff_day);
+    const q = req.valid.query;
+    const cfg = await settingsRow(req);
+    const first = shiftPeriod(q.year, q.month, 1 - q.months, cfg.cutoff_day);
+    const last = getPeriod(q.year, q.month, cfg.cutoff_day);
     const rows = await readTransactions(req, { from: first.from, to: last.to });
     const out = [];
     for (let i = q.months - 1; i >= 0; i--) {
-      const p = shiftPeriod(q.year, q.month, -i, cfg.cutoff_day); const part = rows.filter((r) => r.date >= p.from && r.date <= p.to);
-      out.push({ year: p.year, month: p.month, from: p.from, to: p.to,
+      const p = shiftPeriod(q.year, q.month, -i, cfg.cutoff_day);
+      const part = rows.filter((r) => r.date >= p.from && r.date <= p.to);
+      out.push({
+        year: p.year,
+        month: p.month,
+        from: p.from,
+        to: p.to,
         spent: fromCents(part.filter((r) => r.type === 'gasto').reduce((s, r) => s + r.amount_cents, 0)),
-        income: fromCents(part.filter((r) => r.type === 'ingreso').reduce((s, r) => s + r.amount_cents, 0)) });
+        income: fromCents(part.filter((r) => r.type === 'ingreso').reduce((s, r) => s + r.amount_cents, 0)),
+      });
     }
     res.json({ months: out });
   });
 
   router.get('/data/export.json', async (req, res) => {
-    const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day); const [categories, members, rows, user] = await Promise.all([categoriesFor(req, p.from), membersFor(req), readTransactions(req), authMe(req)]);
+    const cfg = await settingsRow(req);
+    const p = currentPeriod(cfg.cutoff_day);
+    const [categories, members, rows, user] = await Promise.all([categoriesFor(req, p.from), membersFor(req), readTransactions(req), authMe(req)]);
     const decorated = await decorateTransactions(req, rows, 0);
     res.setHeader('Content-Disposition', 'attachment; filename="finpro-datos.json"');
-    res.json({ exportedAt: new Date().toISOString(), user: { name: user.name, email: user.email, avatar: user.avatar }, settings: settingsDto(cfg), categories, members,
-      transactions: decorated.map((t) => ({ id: t.id, type: t.type, amount: t.amount, description: t.description, note: t.note, date: t.date, category: t.category?.name, member: t.member?.name || null })) });
+    res.json({
+      exportedAt: new Date().toISOString(),
+      user: { name: user.name, email: user.email, avatar: user.avatar },
+      settings: settingsDto(cfg),
+      categories,
+      members,
+      transactions: decorated.map((t) => ({
+        id: t.id,
+        type: t.type,
+        amount: t.amount,
+        description: t.description,
+        note: t.note,
+        date: t.date,
+        category: t.category?.name,
+        member: t.member?.name || null,
+      })),
+    });
   });
   router.post('/data/wipe', validate('body', S.auth.confirmPassword), async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) throw forbidden('Solo el titular o un administrador puede borrar los datos del hogar.');
     await authRequest('/token?grant_type=password', { body: { email: req.user.email, password: req.valid.body.password } });
     check(await req.supabase.rpc('wipe_own_household'));
+    await recordAudit(req, 'data.wipe', 'household', req.householdId);
     res.json({ ok: true });
   });
-  router.post('/data/demo', (_req, _res) => { throw new AppError(410, 'DEMO_DISABLED', 'Los datos de ejemplo están desactivados; registra movimientos reales.'); });
+  router.post('/data/demo', (_req, _res) => {
+    throw new AppError(410, 'DEMO_DISABLED', 'Los datos de ejemplo están desactivados; registra movimientos reales.');
+  });
 
   router.get('/admin/stats', async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) return failRls(res);
@@ -488,10 +743,20 @@ function makeRouterHandlers(router) {
   router.get('/admin/users', validate('query', S.admin.listUsers), async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) return failRls(res);
     const q = req.valid.query;
-    const base = check(await req.supabase.from('household_members').select('household_id,user_id,role,is_active,joined_at,profiles(id,full_name,email,avatar)', { count: 'exact' }).eq('household_id', req.householdId).order('joined_at', { ascending: false }), 'No se pudo cargar el hogar.');
-    const filtered = base.filter((m) => (!q.q || `${m.profiles?.full_name} ${m.profiles?.email}`.toLowerCase().includes(q.q.toLowerCase()))
-      && (!q.role || (q.role === 'admin' ? ['owner','admin'].includes(m.role) : m.role === 'member'))
-      && (!q.status || (q.status === 'active' ? m.is_active : !m.is_active)));
+    const base = check(
+      await req.supabase
+        .from('household_members')
+        .select('household_id,user_id,role,is_active,joined_at,profiles(id,full_name,email,avatar)', { count: 'exact' })
+        .eq('household_id', req.householdId)
+        .order('joined_at', { ascending: false }),
+      'No se pudo cargar el hogar.'
+    );
+    const filtered = base.filter(
+      (m) =>
+        (!q.q || `${m.profiles?.full_name} ${m.profiles?.email}`.toLowerCase().includes(q.q.toLowerCase())) &&
+        (!q.role || (q.role === 'admin' ? ['owner', 'admin'].includes(m.role) : m.role === 'member')) &&
+        (!q.status || (q.status === 'active' ? m.is_active : !m.is_active))
+    );
     const pageItems = filtered.slice((q.page - 1) * q.limit, q.page * q.limit);
     const [tx, mem] = await Promise.all([
       req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId),
@@ -509,11 +774,19 @@ function makeRouterHandlers(router) {
       txCount: tx.count || 0,
       memberCount: mem.count || 0,
     }));
-    res.json({ items, total: filtered.length, page: q.page, limit: q.limit, pages: Math.max(1, Math.ceil(filtered.length / q.limit)), canManageAdmins: req.membershipRole === 'owner' });
+    res.json({
+      items,
+      total: filtered.length,
+      page: q.page,
+      limit: q.limit,
+      pages: Math.max(1, Math.ceil(filtered.length / q.limit)),
+      canManageAdmins: req.membershipRole === 'owner',
+    });
   });
   router.patch('/admin/users/:id', validate('body', S.admin.updateUser), async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) return failRls(res);
-    const targetId = req.params.id; const { role, isActive } = req.valid.body;
+    const targetId = req.params.id;
+    const { role, isActive } = req.valid.body;
     if (targetId === req.user.id && (isActive === false || role === 'user')) throw conflict('No puedes desactivar tu propia cuenta ni quitarte permisos.');
     const target = check(await req.supabase.from('household_members').select('*').eq('household_id', req.householdId).eq('user_id', targetId).maybeSingle());
     if (!target) throw notFound('Usuario no encontrado en este hogar.');
@@ -523,14 +796,18 @@ function makeRouterHandlers(router) {
       isActive: isActive ?? null,
     });
     const updated = check(await req.supabase.from('household_members').select('*').eq('household_id', req.householdId).eq('user_id', targetId).single());
+    await recordAudit(req, role ? 'admin.user.role.update' : 'admin.user.status.update', 'user', targetId);
     res.json({ user: { id: targetId, role: updated.role === 'member' ? 'user' : 'admin', isActive: updated.is_active } });
   });
   router.delete('/admin/users/:id', async (req, res) => {
     if (!['owner', 'admin'].includes(req.membershipRole)) return failRls(res);
     if (req.params.id === req.user.id) throw conflict('No puedes quitarte del hogar desde este panel.');
-    const target = check(await req.supabase.from('household_members').select('user_id').eq('household_id', req.householdId).eq('user_id', req.params.id).maybeSingle());
+    const target = check(
+      await req.supabase.from('household_members').select('user_id').eq('household_id', req.householdId).eq('user_id', req.params.id).maybeSingle()
+    );
     if (!target) throw notFound('Usuario no encontrado en este hogar.');
     await manageHouseholdMember(req, { userId: req.params.id, remove: true });
+    await recordAudit(req, 'admin.member.remove', 'user', req.params.id);
     res.json({ ok: true });
   });
   router.post('/admin/users/:id/send-reset', async (req, res) => {
@@ -542,4 +819,4 @@ function makeRouterHandlers(router) {
   });
 }
 
-module.exports = { makeRouterHandlers, updateSupabaseTransaction, manageHouseholdMember, settingsDto, budgetTotals, pageTransactions };
+module.exports = { makeRouterHandlers, updateSupabaseTransaction, manageHouseholdMember, settingsDto, budgetTotals, pageTransactions, recordAudit };

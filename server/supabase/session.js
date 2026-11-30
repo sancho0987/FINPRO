@@ -1,7 +1,7 @@
 'use strict';
 const config = require('../config');
 const { createSupabase } = require('./client');
-const { unauthorized, forbidden } = require('../utils/errors');
+const { unauthorized } = require('../utils/errors');
 
 const ACCESS_COOKIE = 'finpro_sb_at';
 const REFRESH_COOKIE = 'finpro_sb_rt';
@@ -44,8 +44,7 @@ async function loadSupabaseSession(req, res) {
 
   const db = createSupabase(session ? session.access_token : access);
   // Production intentionally permits one household per user (UNIQUE user_id).
-  const membership = await db.from('household_members').select('household_id,role')
-    .eq('user_id', user.id).eq('is_active', true).maybeSingle();
+  const membership = await db.from('household_members').select('household_id,role').eq('user_id', user.id).eq('is_active', true).maybeSingle();
   if (membership.error || !membership.data) return null;
   req.supabase = db;
   req.householdId = membership.data.household_id;
@@ -70,7 +69,9 @@ async function requireSupabaseAuth(req, res, next) {
     if (!session) return next(unauthorized());
     req.supabaseAccessToken = session.accessToken;
     next();
-  } catch (error) { next(error); }
+  } catch (error) {
+    next(error);
+  }
 }
 
 async function pageSupabaseAuth(req, res, next, adminOnly = false) {
@@ -79,7 +80,9 @@ async function pageSupabaseAuth(req, res, next, adminOnly = false) {
     if (!session) return res.redirect('/login.html?next=' + encodeURIComponent(req.originalUrl || req.path));
     if (adminOnly && req.user.role !== 'admin') return res.redirect('/app');
     next();
-  } catch (error) { next(error); }
+  } catch (error) {
+    next(error);
+  }
 }
 
 async function redirectIfSupabaseLoggedIn(req, res, next) {
@@ -88,7 +91,18 @@ async function redirectIfSupabaseLoggedIn(req, res, next) {
       return res.redirect('/app');
     }
     next();
-  } catch (error) { next(error); }
+  } catch (error) {
+    next(error);
+  }
 }
 
-module.exports = { ACCESS_COOKIE, REFRESH_COOKIE, setSessionCookies, clearSessionCookies, loadSupabaseSession, requireSupabaseAuth, pageSupabaseAuth, redirectIfSupabaseLoggedIn };
+module.exports = {
+  ACCESS_COOKIE,
+  REFRESH_COOKIE,
+  setSessionCookies,
+  clearSessionCookies,
+  loadSupabaseSession,
+  requireSupabaseAuth,
+  pageSupabaseAuth,
+  redirectIfSupabaseLoggedIn,
+};

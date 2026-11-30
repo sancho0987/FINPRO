@@ -4,23 +4,33 @@ const { z } = require('zod');
 const config = require('../config');
 const { validate } = require('../middleware/validate');
 const { authLimiter } = require('../middleware/security');
-const { requireSupabaseAuth, clearSessionCookies } = require('../supabase/session');
+const { requireSupabaseAuth } = require('../supabase/session');
 const auth = require('../supabase/auth');
 const { makeRouterHandlers } = require('../supabase/api');
+const { checkSupabase, makeHealthHandler } = require('../services/healthService');
 const S = require('../validators/schemas');
-const { AppError } = require('../utils/errors');
 
 const api = express.Router();
 const resetVerification = z.object({ tokenHash: z.string().min(20).max(512) });
-const resetBody = z.object({ tokenHash: z.string().min(20).max(512).optional(), token: z.string().min(20).max(512).optional(), password: S.auth.reset.shape.password })
+const resetBody = z
+  .object({ tokenHash: z.string().min(20).max(512).optional(), token: z.string().min(20).max(512).optional(), password: S.auth.reset.shape.password })
   .refine((v) => v.tokenHash || v.token, 'El enlace de recuperación no es válido.');
 const recoveryBody = z.object({ accessToken: z.string().min(20).max(4096), password: S.auth.reset.shape.password });
+const googleOAuthCompletion = z.object({
+  state: z.string().min(20).max(200),
+  accessToken: z.string().min(20).max(4096),
+  refreshToken: z.string().min(20).max(4096),
+});
 
-api.get('/health', (_req, res) => res.json({ ok: true, name: 'finpro', database: 'supabase', time: new Date().toISOString() }));
-api.get('/public-config', (_req, res) => res.json({ allowRegistration: config.allowRegistration, database: 'supabase' }));
+api.get('/health', makeHealthHandler({ database: 'supabase', check: checkSupabase }));
+api.get('/public-config', (_req, res) =>
+  res.json({ allowRegistration: config.allowRegistration, googleLoginEnabled: config.googleLoginEnabled, database: 'supabase' })
+);
 
 api.post('/auth/register', authLimiter, validate('body', S.auth.register), auth.register);
 api.post('/auth/login', authLimiter, validate('body', S.auth.login), auth.login);
+api.get('/auth/oauth/google', authLimiter, auth.beginGoogle);
+api.post('/auth/oauth/google/complete', authLimiter, validate('body', googleOAuthCompletion), auth.completeGoogle);
 api.post('/auth/logout', auth.logout);
 api.post('/auth/forgot-password', authLimiter, validate('body', S.auth.forgot), auth.forgot);
 api.post('/auth/verify-reset', authLimiter, validate('body', resetVerification), auth.verifyReset);

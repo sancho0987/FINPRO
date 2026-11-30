@@ -8,9 +8,7 @@ const users = require('../models/users');
 const auth = require('../services/authService');
 const { register: registerSchema } = require('../validators/schemas').auth;
 
-const args = Object.fromEntries(
-  process.argv.slice(2).reduce((acc, a, i, arr) => (a.startsWith('--') ? [...acc, [a.slice(2), arr[i + 1]]] : acc), [])
-);
+const args = Object.fromEntries(process.argv.slice(2).reduce((acc, a, i, arr) => (a.startsWith('--') ? [...acc, [a.slice(2), arr[i + 1]]] : acc), []));
 
 function ask(question, { hidden = false } = {}) {
   return new Promise((resolve) => {
