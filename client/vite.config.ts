@@ -5,6 +5,9 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
+    // OAuth uses APP_URL as its callback origin. Failing explicitly is safer
+    // than silently switching to 5174 and making the redirect URL invalid.
+    strictPort: true,
     proxy: {
       '/api': {
         target: 'http://localhost:3000',

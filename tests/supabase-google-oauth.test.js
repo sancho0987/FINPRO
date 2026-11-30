@@ -3,8 +3,9 @@ process.env.NODE_ENV = 'test';
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
 const config = require('../server/config');
-const { beginGoogle, completeGoogle, decodeOAuthState, GOOGLE_OAUTH_COOKIE, safeNext } = require('../server/supabase/auth');
+const { beginGoogle, completeGoogle, decodeOAuthState, GOOGLE_OAUTH_COOKIE, oauthAppUrl, safeNext } = require('../server/supabase/auth');
 
 const makeResponse = () => ({
   cookies: [],
@@ -55,6 +56,21 @@ test('Google OAuth conserva un destino local y usa estado ligado a una cookie ht
   }
 });
 
+test('OAuth local follows the Vite host while production remains tied to APP_URL', () => {
+  const original = { appUrl: config.appUrl, isProd: config.isProd };
+  try {
+    config.appUrl = 'http://localhost:3000';
+    config.isProd = false;
+    assert.equal(oauthAppUrl({ get: (name) => (name === 'host' ? 'localhost:5173' : undefined) }), 'http://localhost:5173');
+    assert.equal(oauthAppUrl({ get: () => 'attacker.example' }), 'http://localhost:3000');
+    config.isProd = true;
+    assert.equal(oauthAppUrl({ get: () => 'localhost:5173' }), 'http://localhost:3000');
+  } finally {
+    config.appUrl = original.appUrl;
+    config.isProd = original.isProd;
+  }
+});
+
 test('Google OAuth rechaza destinos externos y completa solo si el estado coincide', async (t) => {
   const originalFetch = globalThis.fetch;
   const original = { url: config.supabaseUrl };
@@ -89,4 +105,10 @@ test('Google OAuth no acepta una respuesta cuando el estado no coincide', async 
     ),
     (error) => error.status === 403
   );
+});
+
+test('Google OAuth accepts opaque refresh tokens that are shorter than a JWT', () => {
+  const router = readFileSync('server/routes/supabase.js', 'utf8');
+  assert.match(router, /refreshToken:\s*z\.string\(\)\.min\(1\)\.max\(4096\)/);
+  assert.doesNotMatch(router, /refreshToken:\s*z\.string\(\)\.min\(20\)/);
 });

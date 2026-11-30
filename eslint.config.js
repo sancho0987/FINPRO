@@ -27,7 +27,7 @@ module.exports = [
     rules: { 'no-console': 'off' },
   },
   {
-    files: ['public/**/*.js'],
+    files: ['public/**/*.js', 'client/public/**/*.js'],
     languageOptions: { globals: { ...globals.browser, Chart: 'readonly' } },
   },
 ];

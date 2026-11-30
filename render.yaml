@@ -3,7 +3,9 @@ services:
     name: finpro
     runtime: node
     plan: free
-    buildCommand: npm ci
+    # The Express server serves client/dist. Building is required for the React
+    # app and its static OAuth callback to exist in the deployed artifact.
+    buildCommand: "npm ci && npm run build"
     startCommand: npm start
     healthCheckPath: /api/health
     autoDeployTrigger: off
@@ -17,4 +19,6 @@ services:
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: GOOGLE_LOGIN_ENABLED
         sync: false

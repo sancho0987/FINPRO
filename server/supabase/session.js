@@ -1,7 +1,7 @@
 'use strict';
 const config = require('../config');
 const { createSupabase } = require('./client');
-const { unauthorized } = require('../utils/errors');
+const { AppError, unauthorized } = require('../utils/errors');
 
 const ACCESS_COOKIE = 'finpro_sb_at';
 const REFRESH_COOKIE = 'finpro_sb_rt';
@@ -15,6 +15,40 @@ function setSessionCookies(res, session) {
 function clearSessionCookies(res) {
   res.clearCookie(ACCESS_COOKIE, baseCookie);
   res.clearCookie(REFRESH_COOKIE, baseCookie);
+}
+
+function onboardingError(error) {
+  // Do not expose provider internals (nor user data) through the login flow.
+  // A missing RPC is a deployment mismatch, while every other database failure
+  // is retryable from the user's perspective.
+  if (error?.code === 'PGRST202' || error?.code === '42883') {
+    return new AppError(
+      503,
+      'DATABASE_MIGRATION_REQUIRED',
+      'Tu cuenta está autenticada, pero la inicialización segura del hogar aún no está disponible. Inténtalo de nuevo en unos minutos.'
+    );
+  }
+  return new AppError(503, 'ONBOARDING_UNAVAILABLE', 'No pudimos preparar los datos iniciales de tu hogar. Inténtalo de nuevo en unos minutos.');
+}
+
+async function activeMembership(db, userId) {
+  const membership = await db.from('household_members').select('household_id,role').eq('user_id', userId).eq('is_active', true).maybeSingle();
+  if (membership.error) throw onboardingError(membership.error);
+  return membership.data;
+}
+
+async function provisionMissingHousehold(db, userId) {
+  const result = await db.rpc('provision_current_household');
+  if (result.error) throw onboardingError(result.error);
+  if (result.data?.status === 'inactive') {
+    throw new AppError(403, 'HOUSEHOLD_ACCESS_INACTIVE', 'Tu acceso al hogar está desactivado. Contacta a la persona administradora del hogar.');
+  }
+
+  const membership = await activeMembership(db, userId);
+  if (!membership) {
+    throw new AppError(503, 'ONBOARDING_UNAVAILABLE', 'No pudimos confirmar la inicialización de tu hogar. Inténtalo de nuevo en unos minutos.');
+  }
+  return membership;
 }
 
 async function loadSupabaseSession(req, res) {
@@ -44,18 +78,20 @@ async function loadSupabaseSession(req, res) {
 
   const db = createSupabase(session ? session.access_token : access);
   // Production intentionally permits one household per user (UNIQUE user_id).
-  const membership = await db.from('household_members').select('household_id,role').eq('user_id', user.id).eq('is_active', true).maybeSingle();
-  if (membership.error || !membership.data) return null;
+  // A failed Auth trigger must not strand an otherwise valid user: the RPC is
+  // bound to auth.uid() and provisions only that caller's first household.
+  let membership = await activeMembership(db, user.id);
+  if (!membership) membership = await provisionMissingHousehold(db, user.id);
   req.supabase = db;
-  req.householdId = membership.data.household_id;
-  req.membershipRole = membership.data.role;
+  req.householdId = membership.household_id;
+  req.membershipRole = membership.role;
   req.sessionId = null;
   req.user = {
     id: user.id,
     name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Usuario',
     userMetadata: user.user_metadata || {},
     email: user.email,
-    role: membership.data.role === 'owner' || membership.data.role === 'admin' ? 'admin' : 'user',
+    role: membership.role === 'owner' || membership.role === 'admin' ? 'admin' : 'user',
     isActive: true,
     createdAt: user.created_at,
     lastLoginAt: user.last_sign_in_at,
@@ -101,6 +137,8 @@ module.exports = {
   REFRESH_COOKIE,
   setSessionCookies,
   clearSessionCookies,
+  activeMembership,
+  provisionMissingHousehold,
   loadSupabaseSession,
   requireSupabaseAuth,
   pageSupabaseAuth,

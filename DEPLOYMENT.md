@@ -53,20 +53,29 @@ Supabase o con una clave no pública.
 
 ### Inicio de sesión con Google
 
-1. En Google Cloud crea un cliente OAuth de tipo **Web application**. Agrega el
-   origen de la aplicación (por ejemplo, `https://tu-dominio`) y, como URI de
-   redirección autorizado, la URL de callback que muestra Supabase en
-   **Authentication > Providers > Google**:
-   `https://<project-ref>.supabase.co/auth/v1/callback`.
-2. En Supabase, habilita el proveedor Google y guarda allí el Client ID y Client
-   Secret de Google. Estos secretos no pertenecen a Render ni al repositorio.
-3. En **Authentication > URL Configuration**, agrega
-   `https://tu-dominio/oauth-callback.html` (y su equivalente de staging) a las
-   Redirect URLs permitidas.
-4. Solo tras completar los pasos anteriores, define
+1. En [Google Cloud Console](https://console.cloud.google.com/), selecciona el
+   proyecto correcto, configura la pantalla de consentimiento OAuth y, mientras
+   esté en modo de prueba, añade los correos de prueba necesarios.
+2. Ve a **APIs y servicios > Credenciales > Crear credenciales > ID de cliente
+   OAuth**, selecciona **Aplicación web** y crea el cliente. En **Orígenes de
+   JavaScript autorizados** agrega exactamente `http://localhost:3000` y
+   `https://tu-dominio` (además del dominio de staging si aplica). En **URI de
+   redireccionamiento autorizados** agrega exactamente
+   `https://<project-ref>.supabase.co/auth/v1/callback`. No agregues aquí
+   `/oauth-callback.html`: esa URL es el retorno desde Supabase a FINPRO.
+3. Copia el Client ID y Client Secret recién creados en **Supabase >
+   Authentication > Providers > Google**, activa el proveedor y guarda. Estos
+   secretos no pertenecen a Render ni al repositorio.
+4. En **Supabase > Authentication > URL Configuration**, establece el Site URL
+   del entorno y agrega como Redirect URLs permitidas
+   `http://localhost:3000/oauth-callback.html` y
+   `https://tu-dominio/oauth-callback.html` (más el equivalente de staging).
+   Conserva las rutas de confirmación y recuperación ya configuradas.
+5. Solo tras completar los pasos anteriores, define
    `GOOGLE_LOGIN_ENABLED=true` en el entorno correspondiente y prueba el flujo
-   completo. El callback intercambia la sesión de Supabase por cookies `httpOnly`
-   de FINPRO; no guarda tokens en `localStorage`.
+   completo. El callback recibe los tokens solo en el fragmento de URL, los
+   intercambia inmediatamente por cookies `httpOnly` de FINPRO, limpia el
+   fragmento del historial y no usa `localStorage`.
 
 ## 4. Migraciones y despliegue
 
@@ -74,8 +83,11 @@ Supabase o con una clave no pública.
    tras revisar el historial, las migraciones pendientes y el respaldo. Nunca
    uses `supabase migration repair` para ocultar diferencias de esquema.
 2. Ejecuta `SMOKE_TESTS_STAGING.md`; corrige cualquier fallo antes de producción.
-3. En Render, conecta el repositorio o usa `render.yaml`; el build es `npm ci`,
-   el inicio es `npm start` y el health check es `/api/health`.
+3. En Render, conecta el repositorio o usa `render.yaml`; el build es
+   `npm ci && npm run build`, el inicio es `npm start` y el health check es
+   `/api/health`. El build genera `client/dist`, incluyendo
+   `/oauth-callback.html`; sin él el servidor puede seguir entregando una
+   pantalla de login legada y no podrá intercambiar la sesión de Google.
 4. Tras el despliegue, verifica `/health`, registro/inicio de sesión, una
    operación financiera de prueba, auditoría y los registros. Monitorea errores
    y tasa de respuestas `5xx` durante la ventana definida.

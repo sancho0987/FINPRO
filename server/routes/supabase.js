@@ -19,7 +19,9 @@ const recoveryBody = z.object({ accessToken: z.string().min(20).max(4096), passw
 const googleOAuthCompletion = z.object({
   state: z.string().min(20).max(200),
   accessToken: z.string().min(20).max(4096),
-  refreshToken: z.string().min(20).max(4096),
+  // Supabase refresh tokens are opaque. Their current format can be shorter
+  // than a JWT, so only reject an absent/oversized value here.
+  refreshToken: z.string().min(1).max(4096),
 });
 
 api.get('/health', makeHealthHandler({ database: 'supabase', check: checkSupabase }));
