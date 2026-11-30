@@ -186,6 +186,10 @@ const periodQuery = z.object({
   months: z.coerce.number().int().min(1).max(24).optional().default(6),
 });
 
+const reportExportQuery = periodQuery.extend(txQuery.omit({ page: true, limit: true }).shape)
+  .extend({ format: z.enum(['xlsx', 'pdf', 'csv']), householdId: z.uuid().optional() })
+  .refine(({ from, to }) => !from || !to || from <= to, { path: ['to'], message: 'La fecha final debe ser igual o posterior a la inicial.' });
+
 const admin = {
   listUsers: z.object({
     q: z.string().trim().max(80).optional(),
@@ -202,4 +206,4 @@ const admin = {
     .refine((v) => v.role !== undefined || v.isActive !== undefined, 'No hay cambios para aplicar.'),
 };
 
-module.exports = { auth, settings, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, txQuery, periodQuery, admin, CURRENCIES, ROLES };
+module.exports = { auth, settings, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, txQuery, periodQuery, reportExportQuery, admin, CURRENCIES, ROLES };

@@ -6,12 +6,19 @@ export class ApiError extends Error {
 let onUnauthorized = () => { window.location.href = '/login.html'; };
 export const setUnauthorizedHandler = (fn) => { onUnauthorized = fn; };
 
-async function request(method, url, body, { silent401 = false } = {}) {
+async function request(method, url, body, { silent401 = false, download = false } = {}) {
   const opts = { method, credentials: 'same-origin', headers: { 'X-Requested-With': 'FINPRO' } };
   if (body !== undefined) { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
   let res;
   try { res = await fetch(url, opts); }
   catch { throw new ApiError(0, 'NETWORK', 'No se pudo conectar con el servidor. Revisa tu conexión.'); }
+
+  if (res.ok && download) {
+    const match = /\bfilename=(?:"([^"]+)"|([^;\s]+))/i.exec(res.headers.get('content-disposition') || '');
+    const filename = match?.[1] || match?.[2];
+    if (!filename) throw new ApiError(res.status, 'DOWNLOAD', 'No se recibió el archivo del informe.');
+    return { filename, blob: await res.blob() };
+  }
 
   const ct = res.headers.get('content-type') || '';
   const data = ct.includes('application/json') ? await res.json().catch(() => null) : null;
@@ -36,5 +43,6 @@ export const api = {
   put: (url, body, o) => request('PUT', url, body, o),
   patch: (url, body, o) => request('PATCH', url, body, o),
   del: (url, body, o) => request('DELETE', url + (body && body.query ? qs(body.query) : ''), body && body.query ? undefined : body, o),
+  download: (url, params) => request('GET', url + qs(params), undefined, { download: true }),
   url: (path, params) => path + qs(params),
 };

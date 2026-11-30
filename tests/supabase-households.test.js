@@ -144,6 +144,8 @@ test('shared totals exclude the viewer’s private rows and people without a hom
         type: 'gasto', amount_cents: 1000, description: 'Compra familiar', date },
       { id: 'personal', household_id: null, personal_category: 'Personal', created_by: 'account', creator_name: 'Cuenta',
         type: 'gasto', amount_cents: 5000, description: 'Compra privada', date },
+      { id: 'foreign', household_id: 'foreign-home', category_id: category, created_by: 'other', creator_name: 'Otra persona',
+        type: 'gasto', amount_cents: 4000, description: 'Compra de otro hogar', date },
     ],
   };
   const app = express();
@@ -193,6 +195,13 @@ test('shared totals exclude the viewer’s private rows and people without a hom
   const summary = await client.get('/reports/summary').query({ year: 2026, month: 10 }).expect(200);
   assert.equal(summary.body.spent, 10);
   assert.equal(summary.body.txCount, 1);
+  const family = await client.get('/reports/family').query({ year: 2026, month: 10, householdId: 'foreign-home' }).expect(200);
+  assert.deepEqual(family.body.movements, [{
+    id: 'shared', type: 'gasto', cents: 1000, description: 'Compra familiar', date,
+    categoryId: category, authorId: 'other', authorName: 'Otra persona',
+  }]);
+  assert.deepEqual(family.body.period, { from: '2026-11-01', to: '2026-11-30', year: 2026, month: 10 });
+  await client.get('/reports/family').set('X-No-Household', '1').query({ year: 2026, month: 10 }).expect(409);
   const privateHistory = await client.get('/transactions').set('X-No-Household', '1').query({ visibility: 'personal' }).expect(200);
   assert.deepEqual(privateHistory.body.items.map((row) => [row.id, row.canEdit, row.category.name]), [['personal', true, 'Personal']]);
   const bootstrap = await client.get('/bootstrap').set('X-No-Household', '1').expect(200);

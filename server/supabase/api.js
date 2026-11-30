@@ -7,6 +7,7 @@ const { authRequest } = require('./auth');
 const { createSupabase } = require('./client');
 const { validate } = require('../middleware/validate');
 const S = require('../validators/schemas');
+const { buildReport, sendReport } = require('../services/reportExport');
 const { registerHouseholdRoutes, requireHousehold, requireCurrentHousehold, householdTarget } = require('./households');
 
 const defaultSettings = { name: 'Mi Familia', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 3000000 };
@@ -66,12 +67,12 @@ async function membersFor(req) {
     .map((m) => ({ id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {} }));
 }
 
-async function readTransactions(req, { from, to, type, categoryId, memberId, q, minAmount, maxAmount, visibility } = {}) {
+async function readTransactions(req, { from, to, type, categoryId, memberId, q, minAmount, maxAmount, visibility } = {}, columns = '*') {
   if (visibility !== 'personal' && !req.householdId) return [];
   const rows = [];
   const pageSize = 1000;
   for (let offset = 0; ; offset += pageSize) {
-    const source = req.supabase.from('transactions').select('*');
+    const source = req.supabase.from('transactions').select(columns);
     let query = (visibility === 'personal'
       ? source.is('household_id', null).eq('created_by', req.user.id) : source.eq('household_id', req.householdId))
       .order('date', { ascending: true }).order('id', { ascending: true }).range(offset, offset + pageSize - 1);
@@ -86,20 +87,35 @@ async function readTransactions(req, { from, to, type, categoryId, memberId, q, 
     if (page.length < pageSize) break;
   }
   const needle = q?.trim().toLocaleLowerCase();
-  return rows.filter((t) => (!needle || `${t.description} ${t.note || ''}`.toLocaleLowerCase().includes(needle))
-    && (minAmount === undefined || t.amount_cents >= toCents(Number(minAmount)))
-    && (maxAmount === undefined || t.amount_cents <= toCents(Number(maxAmount))));
+  const min = minAmount === undefined ? undefined : toCents(minAmount);
+  const max = maxAmount === undefined ? undefined : toCents(maxAmount);
+  return rows.filter((t) => {
+    const cents = transactionCents(t);
+    return (!needle || `${t.description} ${t.note || ''}`.toLocaleLowerCase().includes(needle))
+      && (min === undefined || cents >= min) && (max === undefined || cents <= max);
+  });
+}
+
+const transactionCents = (row) => row.export_cents === undefined ? row.amount_cents : BigInt(row.export_cents);
+
+async function relatedRows(req, table, columns, ids) {
+  const rows = [];
+  for (let i = 0; i < ids.length; i += 100) {
+    const result = await req.supabase.from(table).select(columns).eq('household_id', req.householdId).in('id', ids.slice(i, i + 100));
+    rows.push(...check(result, 'No se pudieron cargar las referencias de los movimientos.'));
+  }
+  return rows;
 }
 
 async function decorateTransactions(req, rows, antLimit) {
   const categoryIds = [...new Set(rows.map((r) => r.category_id).filter(Boolean))];
   const memberIds = [...new Set(rows.map((r) => r.family_member_id).filter(Boolean))];
   const [catRows, memberRows] = await Promise.all([
-    categoryIds.length ? req.supabase.from('categories').select('id,name,emoji,color,is_ant').eq('household_id', req.householdId).in('id', categoryIds) : { data: [], error: null },
-    memberIds.length ? req.supabase.from('family_members').select('id,name,emoji,color,avatar').eq('household_id', req.householdId).in('id', memberIds) : { data: [], error: null },
+    relatedRows(req, 'categories', 'id,name,emoji,color,is_ant', categoryIds),
+    relatedRows(req, 'family_members', 'id,name,emoji,color,avatar', memberIds),
   ]);
-  const cats = new Map(check(catRows, 'No se pudieron cargar las categorías relacionadas.').map((c) => [c.id, c]));
-  const members = new Map(check(memberRows, 'No se pudieron cargar los miembros relacionados.').map((m) => [m.id, m]));
+  const cats = new Map(catRows.map((c) => [c.id, c]));
+  const members = new Map(memberRows.map((m) => [m.id, m]));
   return rows.map((t) => {
     const personal = t.household_id === null;
     const c = personal
@@ -114,17 +130,32 @@ async function decorateTransactions(req, rows, antLimit) {
       canEdit: t.created_by === req.user.id || (!personal && canManage(req)),
       category: c ? { id: c.id, name: c.name, emoji: c.emoji, color: c.color } : null,
       member: m ? { id: m.id, name: m.name, emoji: m.emoji, color: m.color, avatar: m.avatar || {} } : null,
-      isAnt: t.type === 'gasto' && (!!c?.is_ant || (antLimit > 0 && t.amount_cents < antLimit)),
+      isAnt: t.type === 'gasto' && (!!c?.is_ant || (antLimit > 0 && transactionCents(t) < antLimit)),
       createdAt: t.created_at, updatedAt: t.updated_at,
     };
   });
 }
 
+async function exportHouseholdReport(req, res) {
+  const query = req.valid.query;
+  if (query.householdId && query.householdId !== req.householdId) {
+    throw conflict('Tu hogar activo cambió. Abre la sección de nuevo.');
+  }
+  const cfg = await settingsRow(req);
+  const report = await buildReport(query, { name: cfg.name, cutoffDay: cfg.cutoff_day, currency: cfg.currency, shared: true }, async (filters) => {
+    const rows = await readTransactions(req, { ...filters, visibility: 'shared' }, '*,export_cents:amount_cents::text');
+    const ordered = sortTransactions(rows, filters.sort, filters.dir);
+    const decorated = await decorateTransactions(req, ordered, cfg.ant_limit_cents);
+    return decorated.map((item, index) => ({ ...item, cents: BigInt(ordered[index].export_cents) }));
+  });
+  return sendReport(res, report, query.format);
+}
+
 function sortTransactions(rows, sort, dir) {
   const sign = dir === 'asc' ? 1 : -1;
   return rows.sort((a, b) => {
-    const av = sort === 'amount' ? a.amount_cents : sort === 'description' ? a.description.toLocaleLowerCase() : a.date;
-    const bv = sort === 'amount' ? b.amount_cents : sort === 'description' ? b.description.toLocaleLowerCase() : b.date;
+    const av = sort === 'amount' ? transactionCents(a) : sort === 'description' ? a.description.toLocaleLowerCase() : a.date;
+    const bv = sort === 'amount' ? transactionCents(b) : sort === 'description' ? b.description.toLocaleLowerCase() : b.date;
     return (av < bv ? -1 : av > bv ? 1 : 0) * sign || String(b.id).localeCompare(String(a.id));
   });
 }
@@ -425,6 +456,17 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
   });
 
   router.get('/reports/summary', validate('query', S.periodQuery), async (req, res) => res.json(await summary(req, req.valid.query)));
+  router.get('/reports/export', validate('query', S.reportExportQuery), exportHouseholdReport);
+  router.get('/reports/family', validate('query', S.periodQuery), async (req, res) => {
+    const { year, month } = req.valid.query;
+    const period = selectedPeriod(await settingsRow(req), year, month);
+    const rows = await readTransactions(req, { from: period.from, to: period.to, visibility: 'shared' },
+      'id,type,amount_cents,description,date,category_id,family_member_id,created_by,creator_name');
+    res.json({ period, movements: rows.map((row) => ({
+      id: row.id, type: row.type, cents: row.amount_cents, description: row.description, date: row.date,
+      categoryId: row.category_id, memberId: row.family_member_id, authorId: row.created_by, authorName: row.creator_name,
+    })) });
+  });
   router.get('/reports/monthly', validate('query', S.periodQuery), async (req, res) => {
     const q = req.valid.query; const cfg = await settingsRow(req); const first = shiftPeriod(q.year, q.month, 1 - q.months, cfg.cutoff_day); const last = getPeriod(q.year, q.month, cfg.cutoff_day);
     const rows = await readTransactions(req, { from: first.from, to: last.to });

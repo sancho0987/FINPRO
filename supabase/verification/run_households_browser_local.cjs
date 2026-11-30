@@ -3,6 +3,7 @@
 const assert = require('node:assert/strict');
 const { randomBytes } = require('node:crypto');
 const { once } = require('node:events');
+const { readFile } = require('node:fs/promises');
 const http = require('node:http');
 const { createRequire } = require('node:module');
 const path = require('node:path');
@@ -192,9 +193,82 @@ async function run() {
     assert.equal(updated.visibility, 'personal');
     console.log('PASS shared reads, private visibility, edit and deletion through the browser');
 
+    await open(a, 'familia', 'Familia');
+    const dashboard = a.locator('[data-family-dashboard]');
+    const history = dashboard.getByRole('table');
+    const sharedRow = history.getByText('Gasto compartido de ensayo', { exact: true });
+    const expectShared = async (phase) => {
+      try { await sharedRow.waitFor({ timeout: 5000 }); }
+      catch (error) { throw new Error(`${phase}: ${(await a.locator('#view').innerText()).slice(0, 1600)}`, { cause: error }); }
+    };
+    await dashboard.getByRole('button', { name: 'Actualizar' }).click();
+    await expectShared('Refresh Familia history');
+    assert.equal(await history.getByText('Integrante de ensayo', { exact: true }).count(), 1);
+    assert.equal(await history.getByText('Gasto personal de ensayo', { exact: true }).count(), 0);
+    assert.equal(await dashboard.locator('.family-kpis dd').last().textContent(), '1');
+    await dashboard.getByRole('img', { name: 'Gráfico de barras de gastos por integrante' }).waitFor();
+    await dashboard.getByRole('img', { name: 'Gráfico circular de gastos por categoría' }).waitFor();
+    assert.deepEqual(await a.evaluate(() => [
+      window.Chart.getChart('family-author-chart').config.type,
+      window.Chart.getChart('family-category-chart').config.type,
+    ]), ['bar', 'pie']);
+    await dashboard.getByLabel('Registrado por').selectOption(owner);
+    await dashboard.getByText('No hay gastos para estos filtros.').waitFor();
+    await dashboard.getByLabel('Registrado por').selectOption(member);
+    await dashboard.getByRole('combobox', { name: /Categoría/ }).selectOption(shared.categoryId);
+    await expectShared('Filter by author and category');
+    await a.setViewportSize({ width: 390, height: 844 });
+    try {
+      await a.waitForFunction(() => document.documentElement.scrollWidth <= window.innerWidth, undefined, { timeout: 3500 });
+    } catch (error) {
+      const overflow = await a.evaluate(() => [...document.querySelectorAll('body *')]
+        .filter((el) => !el.closest('.table-wrap') && el.getBoundingClientRect().right > window.innerWidth)
+        .slice(0, 8).map((el) => `${el.tagName} ${el.id} ${el.getAttribute('class')}: ${el.getBoundingClientRect().right}`));
+      throw new Error(`Mobile overflow: ${overflow.join(', ')}`, { cause: error });
+    }
+    assert.equal(await dashboard.locator('.family-kpis').evaluate((el) =>
+      getComputedStyle(el).gridTemplateColumns.split(' ').length), 2);
+    const originalMonth = Number(await dashboard.getByLabel('Mes').inputValue());
+    await dashboard.getByLabel('Mes').selectOption(String((originalMonth + 1) % 12));
+    await dashboard.getByText('No hay gastos para estos filtros.').waitFor();
+    await dashboard.getByLabel('Mes').selectOption(String(originalMonth));
+    await expectShared('Restore original month');
+    const originalYear = Number(await dashboard.getByLabel('Año').inputValue());
+    await dashboard.getByLabel('Año').fill(String(originalYear - 1));
+    await dashboard.getByLabel('Año').press('Tab');
+    await dashboard.getByText('No hay gastos para estos filtros.').waitFor();
+    await dashboard.getByLabel('Año').fill(String(originalYear));
+    await dashboard.getByLabel('Año').press('Tab');
+    await expectShared('Restore original year');
+    await a.setViewportSize({ width: 1280, height: 720 });
+    console.log('PASS Familia charts, history, privacy, mobile layout and filters');
+
     await open(a, 'dashboard', 'Resumen');
     await a.getByText('Gasto compartido de ensayo', { exact: true }).waitFor();
     await open(a, 'reportes', 'Reportes');
+    await open(b, 'reportes', 'Reportes');
+    await b.locator('#months').selectOption('12');
+    const exportButton = b.getByRole('button', { name: 'Exportar período', exact: true });
+    const reportFile = async (format) => {
+      await exportButton.click();
+      const pending = b.waitForEvent('download');
+      await b.getByRole('button', { name: `Descargar ${format}`, exact: true }).click();
+      const download = await pending;
+      await b.getByRole('dialog', { name: 'Exportar período', exact: true }).waitFor({ state: 'hidden' });
+      assert.match(download.suggestedFilename(), /^finpro-\d{4}-\d{2}-\d{2}_\d{4}-\d{2}-\d{2}\.(xlsx|pdf|csv)$/);
+      return readFile(await download.path());
+    };
+    const workbook = new (require('exceljs').Workbook)();
+    await workbook.xlsx.load(await reportFile('Excel'));
+    const reportRows = workbook.getWorksheet('Movimientos').getColumn(3).values;
+    assert.ok(reportRows.includes('Gasto compartido de ensayo'));
+    assert.ok(!reportRows.includes('Gasto personal de ensayo'));
+    assert.equal(workbook.getWorksheet('Evolución mensual').rowCount, 17);
+    assert.match((await reportFile('PDF')).subarray(0, 8).toString(), /^%PDF-/);
+    const csvReport = (await reportFile('CSV')).toString();
+    assert.match(csvReport, /Gasto compartido de ensayo/);
+    assert.doesNotMatch(csvReport, /Gasto personal de ensayo/);
+    console.log('PASS Reportes downloads all formats under a household member session');
     await open(a, 'config', 'Configuración');
     await open(b, 'config', 'Configuración');
     assert.equal(await b.locator('#c-hogar').isDisabled(), true);
@@ -214,6 +288,7 @@ async function run() {
     await b.getByRole('button', { name: 'Recuperar mi hogar anterior' }).click();
     await b.getByRole('heading', { name: 'Hogar individual de ensayo' }).waitFor();
     assert.equal((await request(b, 'GET', '/api/household', 200)).id, previous);
+    await request(b, 'GET', `/api/reports/export?year=2026&month=10&format=csv&householdId=${home}`, 409);
     await request(b, 'GET', `/api/transactions/${shared.id}`, 404);
     await request(b, 'GET', `/api/transactions/${personal.id}`, 200);
     assert.equal((await request(a, 'GET', `/api/transactions/${shared.id}`, 200)).transaction.authorId, member);

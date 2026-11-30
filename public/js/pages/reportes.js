@@ -1,21 +1,58 @@
 import { api } from '../api.js';
-import { html, raw, setHtml, $, money, todayStr, fmtDate, periodLabel, periodRange, cap, monthName } from '../utils.js';
+import { html, raw, setHtml, $, money, todayStr, fmtDate, periodLabel, cap, monthName } from '../utils.js';
 import { icon } from '../icons.js';
 import { app } from '../store.js';
 import { draw, axes, tooltip } from '../charts.js';
 import { budgetStatus } from '../components/tx.js';
+import { modalHead, openModal, toast } from '../ui.js';
 
 let months = 6;
 
+function openExport(params, label) {
+  const dialog = openModal(html`${modalHead('Exportar período')}<p class="msg">${label}</p>
+    <div class="report-export-options">
+      <button class="btn btn-primary" type="button" data-format="xlsx">${raw(icon('download'))}Descargar Excel</button>
+      <button class="btn btn-ghost" type="button" data-format="pdf">${raw(icon('download'))}Descargar PDF</button>
+      <button class="btn btn-ghost" type="button" data-format="csv">${raw(icon('download'))}Descargar CSV</button>
+    </div><p class="msg" role="status" data-download-status></p>`, { label: 'Exportar período' });
+  const buttons = [...dialog.el.querySelectorAll('[data-format]')];
+  const status = $('[data-download-status]', dialog.el);
+  for (const button of buttons) button.addEventListener('click', async () => {
+    buttons.forEach((option) => { option.disabled = true; });
+    status.textContent = 'Preparando el archivo…';
+    try {
+      const { filename, blob } = await api.download('/api/reports/export', { ...params, format: button.dataset.format });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      if (dialog.el.isConnected) dialog.close();
+    } catch (error) {
+      status.textContent = '';
+      toast(error.message || 'No se pudo descargar el informe.', 'error');
+      if (dialog.el.isConnected) {
+        buttons.forEach((option) => { option.disabled = false; });
+        button.focus();
+      }
+    }
+  });
+}
+
 export async function render({ root, isCurrent }) {
   const cfg = app.settings;
+  const { year, month } = app.period;
+  const householdId = app.householdId;
+  const historyMonths = months;
   const [s, m] = await Promise.all([
-    api.get('/api/reports/summary', { year: app.period.year, month: app.period.month, today: todayStr() }),
-    api.get('/api/reports/monthly', { year: app.period.year, month: app.period.month, months }),
+    api.get('/api/reports/summary', { year, month, today: todayStr() }),
+    api.get('/api/reports/monthly', { year, month, months: historyMonths }),
   ]);
-  if (!isCurrent()) return;
-  const label = periodLabel(app.period.year, app.period.month, cfg.cutoffDay);
-  const { from, to } = periodRange(app.period.year, app.period.month, cfg.cutoffDay);
+  if (!isCurrent() || historyMonths !== months) return;
+  const label = periodLabel(year, month, cfg.cutoffDay);
   const ranked = s.byCategory.filter((c) => c.spent > 0).sort((a, b) => b.spent - a.spent).slice(0, 6);
   const max = ranked[0]?.spent || 1;
   const rows = s.byCategory.filter((c) => c.name.toLowerCase() !== 'ingresos' || c.spent > 0);
@@ -23,7 +60,7 @@ export async function render({ root, isCurrent }) {
 
   setHtml(root, html`
     <div class="page-head"><div><h1>Reportes</h1><p>Análisis de ${label}</p></div>
-      <div class="actions"><a class="btn btn-ghost" download href="${api.url('/api/transactions/export.csv', { from, to })}">${raw(icon('download'))}Exportar período (CSV)</a></div></div>
+      <div class="actions"><button class="btn btn-ghost" id="report-export" type="button" aria-haspopup="dialog">${raw(icon('download'))}Exportar período</button></div></div>
     <div class="kpis">
       <dl class="kpi"><dt>Gastado</dt><dd style="color:var(--danger)">${money(s.spent)}</dd></dl>
       <dl class="kpi"><dt>Ingresos</dt><dd style="color:var(--brand)">${money(s.income)}</dd></dl>
@@ -48,7 +85,19 @@ export async function render({ root, isCurrent }) {
       </tbody></table></div></section>`);
 
   requestAnimationFrame(() => root.querySelectorAll('.track > i').forEach((i) => { i.style.width = i.dataset.w + '%'; }));
-  $('#months', root).addEventListener('change', (e) => { months = Number(e.target.value); render({ root, isCurrent }); });
+  $('#report-export', root).addEventListener('click', () => openExport({ year, month, months: historyMonths, householdId }, label));
+  $('#months', root).addEventListener('change', (e) => {
+    months = Number(e.target.value);
+    const exportButton = $('#report-export', root);
+    exportButton.disabled = true;
+    render({ root, isCurrent }).catch((error) => {
+      if (!isCurrent() || !exportButton.isConnected) return;
+      months = historyMonths;
+      e.target.value = String(historyMonths);
+      exportButton.disabled = false;
+      toast(error.message, 'error');
+    });
+  });
   draw('monthly-chart', (p) => ({
     type: 'bar',
     data: { labels, datasets: [

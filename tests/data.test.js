@@ -270,6 +270,11 @@ describe('Configuración y reportes', () => {
     assert.equal(s.period.from, '2026-10-15');
     assert.equal(s.period.to, '2026-11-14');
     assert.equal(s.spent, 3000);
+    const family = await a.get('/api/reports/family?year=2026&month=9').expect(200);
+    assert.deepEqual(family.body.period, s.period);
+    assert.deepEqual(family.body.movements.map(({ date, cents }) => [date, cents]), [
+      ['2026-10-20', 100000], ['2026-11-10', 200000],
+    ]);
   });
 
   test('parámetros de período inválidos → 400', async () => {

@@ -3,7 +3,7 @@ import { api, setUnauthorizedHandler } from './api.js';
 import { html, raw, setHtml, $, $$, periodLabel } from './utils.js';
 import { icon } from './icons.js';
 import { avatarMarkup } from './components/avatar.js';
-import { app, bus, loadMeta } from './store.js';
+import { app, bus, loadMeta, selectPeriod } from './store.js';
 import { toast, toggleTheme, getTheme } from './ui.js';
 import { destroyAll } from './charts.js';
 import { openTxModal } from './forms.js';
@@ -87,6 +87,7 @@ async function render({ keepScroll = false } = {}) {
 }
 
 window.addEventListener('hashchange', () => render());
+bus.addEventListener('period-changed', () => render({ keepScroll: true }));
 bus.addEventListener('data-changed', async (e) => {
   try { if (e.detail.meta) { await loadMeta(); paintShell(); paintNav(); } else { const b = await api.get('/api/bootstrap'); app.hasTransactions = b.hasTransactions; } } catch { /* la vista mostrará el error */ }
   await render({ keepScroll: true });
@@ -125,8 +126,7 @@ async function logout() {
 function shiftPeriod(d) {
   let m = app.period.month + d, y = app.period.year;
   if (m > 11) { m = 0; y++; } if (m < 0) { m = 11; y--; }
-  app.period = { year: y, month: m };
-  render({ keepScroll: true });
+  selectPeriod(y, m);
 }
 
 document.addEventListener('click', (e) => {

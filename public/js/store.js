@@ -30,5 +30,11 @@ export async function loadMeta() {
 // Avisa a la vista actual que los datos cambiaron (meta = categorías/miembros/config).
 export const notifyChange = (meta = false) => bus.dispatchEvent(new CustomEvent('data-changed', { detail: { meta } }));
 
+export function selectPeriod(year, month) {
+  if (year === app.period.year && month === app.period.month) return;
+  app.period = { year, month };
+  bus.dispatchEvent(new Event('period-changed'));
+}
+
 export const catById = (id) => app.categories.find((c) => c.id === id);
 export const incomeCategory = () => app.categories.find((c) => c.name.toLowerCase() === 'ingresos');
