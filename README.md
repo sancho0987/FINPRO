@@ -5,18 +5,22 @@ Aplicación web para gestionar las finanzas personales y familiares: presupuesto
 **Stack:** Node.js + Express · PostgreSQL en Supabase para despliegues con `SUPABASE_URL` y `SUPABASE_ANON_KEY`; SQLite local continúa disponible cuando no se configuran · Frontend en HTML/CSS/JavaScript (módulos ES, sin framework) · Chart.js. Se conservó la tecnología del prototipo original (JS vanilla + Chart.js); el prototipo original se guarda en `legacy/FINPRO.original.html`.
 
 ## 1. Requisitos
+
 - **Node.js 22.13 o superior** (`node -v`; recomendado la versión LTS actual) y npm.
 - Node 22 incluye SQLite para el modo local. El despliegue usa Supabase PostgreSQL y requiere las dos variables descritas abajo.
 
 ## 2. Instalación
+
 ```bash
 cd FINPRO
 npm install
 cp .env.example .env        # en Windows: copy .env.example .env
 ```
+
 Edita `.env` para elegir el modo y la URL pública. Con las variables de Supabase configuradas, FINPRO utiliza Supabase Auth y PostgreSQL; sin ellas conserva el modo SQLite local.
 
 ## 3. Base de datos
+
 En modo SQLite local, al iniciar el servidor se crea `data/finpro.db`; las migraciones locales están en `server/db/migrations/` y `npm run migrate` las ejecuta por separado. Para Supabase, revisa primero el esquema ya existente y aplica solo migraciones verificadas como pendientes.
 
 El esquema Supabase contiene `profiles`, `households`, `household_members`, `family_members`, `categories`, `incomes`, `expenses` y `budgets`. La vista `transactions` unifica ingresos y gastos. Los montos se guardan en centavos. RLS permite lectura a miembros activos del hogar; los miembros escriben sus propios movimientos y titulares/administradores administran la configuración y el hogar.
@@ -59,31 +63,44 @@ La confirmación de restablecimiento verifica la contraseña de la misma cuenta 
 
 La privacidad se elige al registrar el movimiento. Los movimientos personales usan COP y una categoría propia opcional. Están disponibles también sin hogar y quedan fuera de los presupuestos, estadísticas y exportaciones CSV del hogar. La exportación JSON incluye los movimientos personales de la cuenta que la descarga y los compartidos a los que tiene acceso. En Familia, la lista de cuentas muestra nombres, avatares y roles. Los perfiles de gasto siguen disponibles para asignar movimientos a familiares que no usan FINPRO. El panel administrativo existente conserva el acceso a los correos de contacto de las cuentas del hogar para la recuperación de contraseña.
 
+La migración `202611260004_audit_logs.sql` agrega eventos de auditoría autenticados por hogar. Se conserva el identificador histórico `202611260001_family_avatars.sql` para evitar duplicarlo en bases existentes.
+
 Variables requeridas para el modo Supabase:
+
 ```bash
 SUPABASE_URL=https://<project-ref>.supabase.co
 SUPABASE_ANON_KEY=<publishable-key>
 ```
+
 La clave publicable se usa solo desde el servidor y se combina con sesiones Supabase Auth en cookies `httpOnly`. Nunca configures `service_role` ni una clave `secret` en la aplicación. Supabase envía los correos de confirmación y recuperación; configura las URL de redirección de Auth para los dominios local y desplegado.
 
 ## 4. Crear el primer administrador
+
 En SQLite local, crea el primer administrador por consola:
+
 ```bash
 npm run create-admin
 # o, sin preguntas:
 npm run create-admin -- --email admin@tu-correo.com --name "Administrador"
 ```
+
 Te pedirá la contraseña (mínimo 8 caracteres, con letras y números). Si el correo ya existe como usuario normal, lo convierte en administrador.
 
 ## 5. Iniciar la aplicación
+
 ```bash
 npm start          # producción/uso normal
 npm run dev        # recarga automática al editar el servidor
 ```
-Abre **http://localhost:3000** — el backend sirve también el frontend, no hay que iniciar nada más. En SQLite local puedes cargar datos de muestra; están desactivados cuando se usa Supabase.
+
+Abre **http://localhost:3000**. Express sirve la aplicación completa desde `public/`. Los datos de muestra están disponibles en SQLite local.
+
+El cliente React de Nicolás se conserva en `client/` para desarrollo. Instala sus dependencias con `npm --prefix client ci`, compílalo con `npm run build` o abre su vista previa de desarrollo con `npm run dev:react` en el puerto 5173. La interfaz principal conserva los flujos de hogares, privacidad, avatares y exportaciones.
 
 ## 6. Recuperación de contraseña y correo (servicio externo)
+
 En SQLite, sin SMTP configurado el enlace de recuperación se imprime en la consola (útil en desarrollo). En Supabase, la confirmación de cuenta y la recuperación usan el servicio de correo de Supabase; define su URL de redirección para `APP_URL` y el callback `/reset.html`. Para producción con SQLite configura SMTP en `.env`:
+
 ```
 SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
@@ -93,12 +110,17 @@ SMTP_PASS=tu_contraseña_de_aplicación
 MAIL_FROM="FINPRO <tu_correo@gmail.com>"
 APP_URL=https://tu-dominio.com
 ```
+
 Estas credenciales las debes aportar tú; el proyecto no incluye ninguna.
 
 ## 7. Pruebas
+
 ```bash
 npm test
+npx playwright install chromium
+npm run test:e2e
 ```
+
 Pruebas automáticas (base de datos SQLite en memoria y pruebas de contrato Supabase): registro, login y bloqueo por intentos, sesiones/logout, recuperación de contraseña, CSRF y cabeceras de seguridad, aislamiento entre usuarios, roles/administración, CRUD, filtros, paginación, reportes, exportación CSV y protecciones de movimientos y cuentas. Ejecuta `npm test` para obtener el total actual. Las pruebas de contrato no sustituyen las pruebas contra un proyecto Supabase de ensayo.
 
 En una base aislada de ensayo con las migraciones aplicadas, ejecuta [shared_households_test.sql](supabase/verification/shared_households_test.sql) con el rol del editor SQL. Simula varias identidades autenticadas, comprueba RLS y revierte las cuentas y datos de prueba al terminar.
@@ -125,6 +147,7 @@ Para verificar también la aplicación con Supabase Auth y el navegador, inicia 
 4. A quita a B del hogar. Verifica que B conserve su movimiento personal y pierda acceso al historial compartido, y que A siga viendo los dos movimientos compartidos con su autor. Para comprobar el aislamiento desde una cuenta ajena, crea una tercera cuenta o usa la cuenta B después de retirarla.
 
 ## 8. Funcionalidades
+
 - **Cuentas:** registro, login, logout, recuperar y cambiar contraseña, editar perfil, cerrar otras sesiones, eliminar cuenta. En Supabase, la eliminación se bloquea si la cuenta conserva movimientos atribuidos o es el último integrante activo; se debe conservar la cuenta o transferir titularidad primero. Páginas privadas protegidas en servidor.
 - **Resumen:** disponible del presupuesto, barra de composición del gasto con marca de alerta, alertas (presupuesto, categorías excedidas, gastos hormiga), gasto diario, últimos movimientos.
 - **Movimientos:** crear/editar/eliminar; búsqueda, filtros (tipo, categoría, miembro, período/todo), orden, paginación, exportar CSV.
@@ -136,6 +159,7 @@ Para verificar también la aplicación con Supabase Auth y el navegador, inicia 
 - **Interfaz:** tema claro/oscuro, responsive (barra inferior en móvil, riel en tablet), validación en vivo, toasts, diálogos accesibles.
 
 ## 9. Seguridad aplicada
+
 - Contraseñas con **bcrypt** en SQLite; tokens de sesión SQLite guardados como hash SHA-256. Supabase Auth gestiona las credenciales y sus tokens se mantienen en cookies `httpOnly`, `SameSite=Lax`, `Secure` en producción.
 - Bloqueo temporal tras 5 intentos fallidos + límite de peticiones en rutas de autenticación; respuestas que no revelan si un correo existe.
 - Validación con **zod** en el backend y validación equivalente en el frontend.
@@ -144,6 +168,7 @@ Para verificar también la aplicación con Supabase Auth y el navegador, inicia 
 - Errores sin filtrar detalles internos; `.env` fuera de Git; `.env.example` sin credenciales.
 
 ## 10. Estructura
+
 ```
 server/  config · db (migraciones) · models · services · controllers · routes · middleware · validators · scripts
 public/  login/register/forgot/reset/app.html · css/ · js/ (api, ui, utils, store, forms, charts, components/*, pages/*)
@@ -152,6 +177,7 @@ legacy/  prototipo original (FINPRO.original.html)
 ```
 
 ## 11. Despliegue (notas)
+
 Render: conecta el repositorio usando el blueprint `render.yaml` (build `npm ci`, start `npm start`, comprobación `/api/health`, despliegue automático desactivado). Configura `NODE_ENV=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` y `TRUST_PROXY=1`; usa la clave publicable o anon, nunca `service_role` ni `secret`. `APP_URL` usa `RENDER_EXTERNAL_URL` automáticamente y solo hace falta definirla si se usa un dominio propio. El servidor falla al arrancar en producción si faltan las variables Supabase, evitando SQLite efímero. En Supabase Auth, permite el dominio HTTPS de Render y las rutas `/app` y `/reset.html`; revisa confirmación de correo y SMTP antes de habilitar el servicio. SQLite no es persistente entre despliegues de Render y no debe usarse como base de producción.
 
 Variables opcionales de la aplicación: `SESSION_TTL_DAYS`, `COOKIE_SECURE`, `TRUST_PROXY`, `ALLOW_REGISTRATION` y `PORT`. `DATABASE_PATH` y las variables SMTP de la aplicación se usan para el modo SQLite; en producción Supabase Auth administra confirmación y recuperación de correo.

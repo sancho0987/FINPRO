@@ -70,7 +70,9 @@ async function requireSupabaseAuth(req, res, next) {
     if (!session) return next(unauthorized());
     req.supabaseAccessToken = session.accessToken;
     next();
-  } catch (error) { next(error); }
+  } catch (error) {
+    next(error);
+  }
 }
 
 async function pageSupabaseAuth(req, res, next, adminOnly = false) {
@@ -79,7 +81,9 @@ async function pageSupabaseAuth(req, res, next, adminOnly = false) {
     if (!session) return res.redirect('/login.html?next=' + encodeURIComponent(req.originalUrl || req.path));
     if (adminOnly && req.user.role !== 'admin') return res.redirect('/app');
     next();
-  } catch (error) { next(error); }
+  } catch (error) {
+    next(error);
+  }
 }
 
 async function redirectIfSupabaseLoggedIn(req, res, next) {
@@ -88,7 +92,18 @@ async function redirectIfSupabaseLoggedIn(req, res, next) {
       return res.redirect('/app');
     }
     next();
-  } catch (error) { next(error); }
+  } catch (error) {
+    next(error);
+  }
 }
 
-module.exports = { ACCESS_COOKIE, REFRESH_COOKIE, setSessionCookies, clearSessionCookies, loadSupabaseSession, requireSupabaseAuth, pageSupabaseAuth, redirectIfSupabaseLoggedIn };
+module.exports = {
+  ACCESS_COOKIE,
+  REFRESH_COOKIE,
+  setSessionCookies,
+  clearSessionCookies,
+  loadSupabaseSession,
+  requireSupabaseAuth,
+  pageSupabaseAuth,
+  redirectIfSupabaseLoggedIn,
+};

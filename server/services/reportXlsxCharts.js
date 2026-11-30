@@ -7,6 +7,7 @@ const drawing = 'http://schemas.openxmlformats.org/drawingml/2006';
 const chartNs = `${drawing}/chart`;
 const xml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
 const escapeXml = (value) => String(value)
+  // eslint-disable-next-line no-control-regex -- XML 1.0 excludes these control characters.
   .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g, '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 

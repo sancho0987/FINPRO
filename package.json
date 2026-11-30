@@ -11,9 +11,16 @@
   "scripts": {
     "start": "node server/index.js",
     "dev": "node --watch server/index.js",
+    "build": "npm --prefix client run build",
     "migrate": "node server/scripts/migrate.js",
     "create-admin": "node server/scripts/create-admin.js",
-    "test": "node --test"
+    "test": "node --test tests/*.test.js tests/*.test.mjs",
+    "test:e2e": "playwright test",
+    "test:all": "npm test && npm run test:e2e",
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "dev:react": "concurrently -k -n server,client \"npm run dev\" \"npm --prefix client run dev\""
   },
   "dependencies": {
     "@fontsource/dm-mono": "^5.3.0",
@@ -30,9 +37,18 @@
     "helmet": "^8.3.0",
     "nodemailer": "^10.2.1",
     "pdfkit": "^0.21.0",
+    "pino": "^10.4.0",
+    "rate-limit-redis": "^6.0.2",
+    "redis": "^6.4.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.65.1",
+    "concurrently": "^9.2.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
     "supertest": "^7.3.1"
   }
 }

@@ -7,6 +7,7 @@ const { getDb } = require('./db');
 const { helmetMw, csrfGuard, apiLimiter } = require('./middleware/security');
 const { pageAuth, redirectIfLoggedIn } = require('./middleware/auth');
 const { notFoundApi, errorHandler } = require('./middleware/errors');
+const { requestContext } = require('./middleware/requestContext');
 const sessions = require('./models/sessions');
 const routes = require('./routes');
 
@@ -23,6 +24,7 @@ function createApp() {
   app.use(helmetMw());
   app.use(express.json({ limit: '50kb' }));
   app.use(cookieParser());
+  app.use(requestContext);
 
   // ── API ──
   app.use('/api', (_req, res, next) => {
@@ -46,6 +48,13 @@ function createApp() {
   });
   app.get(['/login', '/login.html'], redirectIfLoggedIn, page('login.html'));
   app.get(['/register', '/register.html'], redirectIfLoggedIn, page('register.html'));
+  app.get(['/forgot', '/forgot.html'], page('forgot.html'));
+  app.get(['/reset', '/reset.html'], page('reset.html'));
+  app.get('/oauth-callback.html', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.sendFile(path.join(config.publicDir, 'oauth-callback.html'));
+  });
 
   app.use(express.static(config.publicDir, { index: false, maxAge: config.isProd ? '1h' : 0, extensions: ['html'] }));
 

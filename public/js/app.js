@@ -4,7 +4,7 @@ import { html, raw, setHtml, $, $$, periodLabel } from './utils.js';
 import { icon } from './icons.js';
 import { avatarMarkup } from './components/avatar.js';
 import { app, bus, loadMeta, selectPeriod } from './store.js';
-import { toast, toggleTheme, getTheme } from './ui.js';
+import { toggleTheme, getTheme } from './ui.js';
 import { destroyAll } from './charts.js';
 import { openTxModal } from './forms.js';
 
@@ -30,14 +30,18 @@ setUnauthorizedHandler(() => { location.href = '/login.html?expired=1'; });
 // ── Estructura fija ──
 function paintShell() {
   const u = app.user;
-  const link = (key) => { const r = ROUTES[key]; return html`<a href="#/${key}" data-route="${key}">${raw(icon(r.icon))}<span>${r.title}</span></a>`; };
-  setHtml($('#nav'), html`<div class="nav-group" style="padding-top:0">Principal</div>${['dashboard', 'gastos', 'familia', 'reportes'].filter((key) => !noHome() || !requiresHome(key)).map(link)}
-    <div class="nav-group">Cuenta</div>${noHome() ? link('perfil') : ['config', 'perfil'].map(link)}${u.role === 'admin' ? link('usuarios') : ''}`);
-  setHtml($('#user-chip'), html`${avatarMarkup(u.avatar, { size: 34, label: `Avatar de ${u.name}` })}<span class="meta"><b>${u.name}</b><span>${u.role === 'admin' ? 'Administrador' : 'Usuario'}</span></span>`);
+  const link = (key, disabled = false) => {
+    const r = ROUTES[key];
+    const route = disabled ? raw('role="link" aria-disabled="true"') : html`href="#/${key}" data-route="${key}"`;
+    return html`<a ${route} aria-label="${r.title}">${raw(icon(r.icon))}<span>${r.title}</span></a>`;
+  };
+  setHtml($('#nav'), html`${['dashboard', 'gastos', 'familia', 'reportes'].map((key) => link(key, noHome() && requiresHome(key)))}`);
+  const initials = html`<span class="avatar" aria-hidden="true">${u.name.slice(0, 1).toUpperCase()}</span>`;
+  const accountAvatar = u.avatar && Object.keys(u.avatar).length ? avatarMarkup(u.avatar, { size: 34, label: `Avatar de ${u.name}` }) : initials;
+  setHtml($('#user-chip'), html`${accountAvatar}<span class="meta"><b>${u.name}</b><span>${u.role === 'admin' ? 'Administrador' : 'Usuario'}</span></span>`);
   setHtml($('#top-avatar'), avatarMarkup(u.avatar, { size: 36, label: `Avatar de ${u.name}` }));
   setHtml($('#top-add'), html`${raw(icon('plus'))}Nuevo movimiento`);
-  const tab = (key) => { const r = ROUTES[key]; return html`<a href="#/${key}" data-route="${key}">${raw(icon(r.icon))}<span>${r.title}</span></a>`; };
-  setHtml($('#tabbar'), html`${noHome() ? tab('perfil') : tab('dashboard')}${tab('gastos')}<button class="fab" type="button" data-action="add-tx" aria-label="Nuevo movimiento">${raw(icon('plus'))}</button>${tab('familia')}${noHome() ? '' : tab('reportes')}`);
+  setHtml($('#tabbar'), html`${noHome() ? link('perfil') : link('dashboard')}${link('gastos')}<button class="fab" type="button" data-action="add-tx" aria-label="Nuevo movimiento">${raw(icon('plus'))}</button>${link('familia')}${noHome() ? '' : link('reportes')}`);
   $('[data-action=period-prev]').innerHTML = icon('left');
   $('[data-action=period-next]').innerHTML = icon('right');
   $('#tabbar').classList.toggle('no-household', noHome());

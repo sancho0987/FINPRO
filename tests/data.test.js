@@ -1,7 +1,7 @@
 'use strict';
 const { test, describe } = require('node:test');
 const assert = require('node:assert/strict');
-const { newUser, categoryId, PASSWORD } = require('./helpers');
+const { newUser, categoryId } = require('./helpers');
 
 const tx = (over = {}) => ({ type: 'gasto', amount: 12000, description: 'Café', date: '2026-10-05', note: '', ...over });
 
@@ -24,7 +24,9 @@ describe('Movimientos (CRUD)', () => {
 
     assert.equal((await a.get(`/api/transactions/${t.id}`)).body.transaction.description, 'Mercado');
 
-    const upd = await a.put(`/api/transactions/${t.id}`).send(tx({ categoryId: cat, memberId: null, amount: 50000, description: 'Mercado grande', type: 'gasto' }));
+    const upd = await a
+      .put(`/api/transactions/${t.id}`)
+      .send(tx({ categoryId: cat, memberId: null, amount: 50000, description: 'Mercado grande', type: 'gasto' }));
     assert.equal(upd.status, 200);
     assert.equal(upd.body.transaction.amount, 50000);
     assert.equal(upd.body.transaction.member, null);
@@ -190,7 +192,9 @@ describe('Categorías y miembros', () => {
 describe('Configuración y reportes', () => {
   test('actualiza y valida la configuración', async () => {
     const { a } = await setup();
-    const ok = await a.put('/api/settings').send({ householdName: 'Los Gómez', currency: 'USD', cutoffDay: 15, alertPct: 90, antLimit: 20, monthlyBudget: 3500000 });
+    const ok = await a
+      .put('/api/settings')
+      .send({ householdName: 'Los Gómez', currency: 'USD', cutoffDay: 15, alertPct: 90, antLimit: 20, monthlyBudget: 3500000 });
     assert.equal(ok.status, 200);
     assert.equal((await a.get('/api/settings')).body.settings.currency, 'USD');
     assert.equal((await a.get('/api/settings')).body.settings.monthlyBudget, 3500000);
@@ -229,7 +233,10 @@ describe('Configuración y reportes', () => {
     assert.equal(s.daily.find((d) => d.date === '2026-10-10').amount, 100000);
 
     const m = (await a.get('/api/reports/monthly?year=2026&month=9&months=3')).body.months;
-    assert.deepEqual(m.map((x) => x.spent), [0, 5000, 108000]);
+    assert.deepEqual(
+      m.map((x) => x.spent),
+      [0, 5000, 108000]
+    );
   });
 
   test('resumen sin presupuesto: no presenta el gasto como disponible ni como progreso', async () => {

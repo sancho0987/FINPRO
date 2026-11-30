@@ -18,7 +18,9 @@ test('Supabase respeta el cierre de registro antes de llamar al proveedor de ide
     globalThis.fetch = originalFetch;
   });
   config.allowRegistration = false;
-  globalThis.fetch = async () => { throw new Error('No debe llamar a Supabase si el registro está cerrado.'); };
+  globalThis.fetch = async () => {
+    throw new Error('No debe llamar a Supabase si el registro está cerrado.');
+  };
 
   await assert.rejects(
     register({ valid: { body: { name: 'Ana', email: 'ana@example.com', password: 'Clave1234' } } }, {}),
@@ -42,7 +44,8 @@ test('Supabase guarda y expone el presupuesto mensual global sin cambiar el cont
               eq: () => ({
                 select: () => ({
                   single: async () => ({
-                    data: { id: 'household-1', ...values }, error: null,
+                    data: { id: 'household-1', ...values },
+                    error: null,
                   }),
                 }),
               }),
@@ -50,20 +53,35 @@ test('Supabase guarda y expone el presupuesto mensual global sin cambiar el cont
           },
         };
       },
+      rpc: async (name, params) => {
+        assert.equal(name, 'record_audit_event');
+        assert.equal(params.p_action, 'settings.update');
+        return { data: null, error: null };
+      },
     };
     next();
   });
   makeRouterHandlers(app);
 
   const res = await request(app).put('/settings').send({
-    householdName: 'Casa', currency: 'COP', cutoffDay: 1, alertPct: 80, antLimit: 30000, monthlyBudget: 1250000,
+    householdName: 'Casa',
+    currency: 'COP',
+    cutoffDay: 1,
+    alertPct: 80,
+    antLimit: 30000,
+    monthlyBudget: 1250000,
   });
 
   assert.equal(res.status, 200);
   assert.equal(changes.monthly_budget_cents, 125000000);
   assert.equal(res.body.settings.monthlyBudget, 1250000);
   assert.deepEqual(settingsDto({ name: 'Casa', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 3000000, monthly_budget_cents: 125000000 }), {
-    householdName: 'Casa', currency: 'COP', cutoffDay: 1, alertPct: 80, antLimit: 30000, monthlyBudget: 1250000,
+    householdName: 'Casa',
+    currency: 'COP',
+    cutoffDay: 1,
+    alertPct: 80,
+    antLimit: 30000,
+    monthlyBudget: 1250000,
   });
 });
 
@@ -88,13 +106,23 @@ test('Supabase permite guardar la configuración básica mientras falta la colum
           }),
         }),
       }),
+      rpc: async (name, params) => {
+        assert.equal(name, 'record_audit_event');
+        assert.equal(params.p_action, 'settings.update');
+        return { data: null, error: null };
+      },
     };
     next();
   });
   makeRouterHandlers(app);
 
   const res = await request(app).put('/settings').send({
-    householdName: 'Casa', currency: 'COP', cutoffDay: 1, alertPct: 80, antLimit: 30000, monthlyBudget: 0,
+    householdName: 'Casa',
+    currency: 'COP',
+    cutoffDay: 1,
+    alertPct: 80,
+    antLimit: 30000,
+    monthlyBudget: 0,
   });
 
   assert.equal(res.status, 200);
@@ -113,7 +141,10 @@ test('Supabase informa claramente cuando se intenta guardar un presupuesto globa
         update: () => ({
           eq: () => ({
             select: () => ({
-              single: async () => ({ data: null, error: { code: 'PGRST204', message: "Could not find the 'monthly_budget_cents' column of 'households' in the schema cache" } }),
+              single: async () => ({
+                data: null,
+                error: { code: 'PGRST204', message: "Could not find the 'monthly_budget_cents' column of 'households' in the schema cache" },
+              }),
             }),
           }),
         }),
@@ -125,7 +156,12 @@ test('Supabase informa claramente cuando se intenta guardar un presupuesto globa
   app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: { code: err.code, message: err.message } }));
 
   const res = await request(app).put('/settings').send({
-    householdName: 'Casa', currency: 'COP', cutoffDay: 1, alertPct: 80, antLimit: 30000, monthlyBudget: 1,
+    householdName: 'Casa',
+    currency: 'COP',
+    cutoffDay: 1,
+    alertPct: 80,
+    antLimit: 30000,
+    monthlyBudget: 1,
   });
 
   assert.equal(res.status, 503);
@@ -134,19 +170,35 @@ test('Supabase informa claramente cuando se intenta guardar un presupuesto globa
 
 test('Supabase usa el presupuesto global cuando existe y conserva el total por categorías como fallback', () => {
   assert.deepEqual(budgetTotals({ monthly_budget_cents: 0 }, 80000000), {
-    monthlyBudgetCents: 0, categoryBudgetCents: 80000000, budgetTotalCents: 80000000,
+    monthlyBudgetCents: 0,
+    categoryBudgetCents: 80000000,
+    budgetTotalCents: 80000000,
   });
   assert.deepEqual(budgetTotals({ monthly_budget_cents: 125000000 }, 80000000), {
-    monthlyBudgetCents: 125000000, categoryBudgetCents: 80000000, budgetTotalCents: 125000000,
+    monthlyBudgetCents: 125000000,
+    categoryBudgetCents: 80000000,
+    budgetTotalCents: 125000000,
   });
 });
 
 test('La lista Supabase delega filtros, orden, paginación y totales a la RPC de base de datos', async () => {
   let rpcCall;
   const settingsQuery = {
-    select: () => ({ eq: () => ({ single: async () => ({ data: {
-      name: 'Casa', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 0, monthly_budget_cents: 0,
-    }, error: null }) }) }),
+    select: () => ({
+      eq: () => ({
+        single: async () => ({
+          data: {
+            name: 'Casa',
+            currency: 'COP',
+            cutoff_day: 1,
+            alert_pct: 80,
+            ant_limit_cents: 0,
+            monthly_budget_cents: 0,
+          },
+          error: null,
+        }),
+      }),
+    }),
   };
   const req = {
     householdId: 'household-1',
@@ -163,31 +215,79 @@ test('La lista Supabase delega filtros, orden, paginación y totales a la RPC de
   };
 
   const page = await pageTransactions(req, {
-    from: '2026-01-01', to: '2026-01-31', type: 'gasto', categoryId: 'category-1', memberId: 'none',
-    q: 'mercado', minAmount: 10, maxAmount: 500, sort: 'amount', dir: 'asc', page: 3, limit: 15,
+    from: '2026-01-01',
+    to: '2026-01-31',
+    type: 'gasto',
+    categoryId: 'category-1',
+    memberId: 'none',
+    q: 'mercado',
+    minAmount: 10,
+    maxAmount: 500,
+    sort: 'amount',
+    dir: 'asc',
+    page: 3,
+    limit: 15,
   });
 
   assert.equal(rpcCall[0], 'get_transactions_page');
   assert.deepEqual(rpcCall[1], {
-    p_household_id: 'household-1', p_from: '2026-01-01', p_to: '2026-01-31', p_type: 'gasto', p_category_id: 'category-1',
-    p_member_id: null, p_unassigned: true, p_query: 'mercado', p_min_amount_cents: 1000, p_max_amount_cents: 50000,
-    p_sort: 'amount', p_desc: false, p_limit: 15, p_offset: 30,
+    p_household_id: 'household-1',
+    p_from: '2026-01-01',
+    p_to: '2026-01-31',
+    p_type: 'gasto',
+    p_category_id: 'category-1',
+    p_member_id: null,
+    p_unassigned: true,
+    p_query: 'mercado',
+    p_min_amount_cents: 1000,
+    p_max_amount_cents: 50000,
+    p_sort: 'amount',
+    p_desc: false,
+    p_limit: 15,
+    p_offset: 30,
   });
   assert.deepEqual(page, {
-    items: [], total: 42, page: 3, limit: 15, pages: 3, totals: { income: 5000, expense: 1250 },
+    items: [],
+    total: 42,
+    page: 3,
+    limit: 15,
+    pages: 3,
+    totals: { income: 5000, expense: 1250 },
   });
 });
 
 test('La lista Supabase conserva la carga cuando la migración de la RPC aún no se ha publicado', async () => {
   let transactionReads = 0;
   const settingsQuery = {
-    select: () => ({ eq: () => ({ single: async () => ({ data: {
-      name: 'Casa', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 0, monthly_budget_cents: 0,
-    }, error: null }) }) }),
+    select: () => ({
+      eq: () => ({
+        single: async () => ({
+          data: {
+            name: 'Casa',
+            currency: 'COP',
+            cutoff_day: 1,
+            alert_pct: 80,
+            ant_limit_cents: 0,
+            monthly_budget_cents: 0,
+          },
+          error: null,
+        }),
+      }),
+    }),
   };
   const transactionQuery = {
-    eq() { return this; }, order() { return this; }, range() { return this; },
-    then(resolve, reject) { return Promise.resolve({ data: [], error: null }).then(resolve, reject); },
+    eq() {
+      return this;
+    },
+    order() {
+      return this;
+    },
+    range() {
+      return this;
+    },
+    then(resolve, reject) {
+      return Promise.resolve({ data: [], error: null }).then(resolve, reject);
+    },
   };
   const req = {
     householdId: 'household-1',
@@ -195,7 +295,10 @@ test('La lista Supabase conserva la carga cuando la migración de la RPC aún no
       rpc: async () => ({ error: { code: 'PGRST202', message: 'Could not find the function public.get_transactions_page in the schema cache' } }),
       from: (table) => {
         if (table === 'households') return settingsQuery;
-        if (table === 'transactions') { transactionReads++; return { select: () => transactionQuery }; }
+        if (table === 'transactions') {
+          transactionReads++;
+          return { select: () => transactionQuery };
+        }
         throw new Error(`Consulta no esperada: ${table}`);
       },
     },
@@ -205,7 +308,12 @@ test('La lista Supabase conserva la carga cuando la migración de la RPC aún no
 
   assert.equal(transactionReads, 1);
   assert.deepEqual(page, {
-    items: [], total: 0, page: 1, limit: 20, pages: 1, totals: { income: 0, expense: 0 },
+    items: [],
+    total: 0,
+    page: 1,
+    limit: 20,
+    pages: 1,
+    totals: { income: 0, expense: 0 },
   });
 });
 

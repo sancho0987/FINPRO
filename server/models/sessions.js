@@ -28,9 +28,7 @@ function findValid(token) {
 
 function touch(sessionId, ttlDays) {
   const expires = new Date(Date.now() + ttlDays * 86400000).toISOString();
-  getDb()
-    .prepare("UPDATE sessions SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), expires_at = ? WHERE id = ?")
-    .run(expires, sessionId);
+  getDb().prepare("UPDATE sessions SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now'), expires_at = ? WHERE id = ?").run(expires, sessionId);
 }
 
 const destroyByToken = (token) => getDb().prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));

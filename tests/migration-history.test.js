@@ -1,0 +1,31 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const migrationDir = path.join(__dirname, '..', 'supabase', 'migrations');
+
+test('el historial de migraciones Supabase tiene versiones únicas y ordenadas', () => {
+  const files = fs
+    .readdirSync(migrationDir)
+    .filter((file) => file.endsWith('.sql'))
+    .sort();
+  const versions = files.map((file) => {
+    const match = /^(\d{12})_[a-z0-9_]+\.sql$/i.exec(file);
+    assert.ok(match, `Nombre de migración inválido: ${file}`);
+    return match[1];
+  });
+
+  assert.equal(new Set(versions).size, versions.length, 'Hay versiones de migración duplicadas.');
+  for (const file of [
+    '202611260001_family_avatars.sql',
+    '202611260002_transaction_page_rpc.sql',
+    '202611260004_audit_logs.sql',
+    '202611270001_shared_households.sql',
+    '202611270002_personal_movements.sql',
+    '202611270003_add_monthly_budget.sql',
+  ]) {
+    assert.ok(files.includes(file), `Falta la migración ${file}`);
+  }
+});

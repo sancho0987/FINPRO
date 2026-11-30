@@ -7,7 +7,9 @@ const { deleteAccount } = require('../server/supabase/auth');
 
 test('Supabase maps the database movement-preservation guard to a conflict without clearing the session', async (t) => {
   const originalFetch = globalThis.fetch;
-  t.after(() => { globalThis.fetch = originalFetch; });
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
   globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
 
   let rpcCalls = 0;
@@ -15,9 +17,20 @@ test('Supabase maps the database movement-preservation guard to a conflict witho
   const req = {
     valid: { body: { password: 'test-password' } },
     user: { email: 'test@example.com' },
-    supabase: { rpc: async (name) => { rpcCalls++; assert.equal(name, 'delete_own_account'); return { error: { code: '55000' } }; } },
+    supabase: {
+      rpc: async (name) => {
+        rpcCalls++;
+        assert.equal(name, 'delete_own_account');
+        return { error: { code: '55000' } };
+      },
+    },
   };
-  const res = { clearCookie: (name) => clearedCookies.push(name), json: () => { throw new Error('La cuenta no debió responder como eliminada.'); } };
+  const res = {
+    clearCookie: (name) => clearedCookies.push(name),
+    json: () => {
+      throw new Error('La cuenta no debió responder como eliminada.');
+    },
+  };
 
   await assert.rejects(deleteAccount(req, res), (error) => {
     assert.equal(error.status, 409);

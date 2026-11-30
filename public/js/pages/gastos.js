@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { html, raw, setHtml, $, $$, money, fmtDate, periodRange, periodLabel, debounce } from '../utils.js';
+import { html, raw, setHtml, $, money, fmtDate, periodRange, periodLabel, debounce } from '../utils.js';
 import { icon } from '../icons.js';
 import { app } from '../store.js';
 import { openTxModal, deleteTx } from '../forms.js';
@@ -35,7 +35,7 @@ export async function render({ root, isCurrent, signal }) {
 
   setHtml(root, html`
     <div class="page-head"><div><h1>Movimientos</h1><p>${F.scope === 'period' ? periodLabel(app.period.year, app.period.month, cutoff) : 'Todo el historial'}${personal ? ' · Solo tú · COP' : ''}</p></div>
-      <div class="actions"><a class="btn btn-ghost" id="export" href="${api.url('/api/transactions/export.csv', { ...params, page: undefined, limit: undefined })}" download>${raw(icon('download'))}<span class="hide-mobile">Exportar CSV</span></a>
+      <div class="actions"><a class="btn btn-ghost" id="export" aria-label="Exportar CSV" href="${api.url('/api/transactions/export.csv', { ...params, page: undefined, limit: undefined })}" download>${raw(icon('download'))}<span class="hide-mobile">Exportar CSV</span></a>
       <button class="btn btn-primary hide-mobile" type="button" data-add>${raw(icon('plus'))}Nuevo</button></div></div>
     <section class="panel">
       ${app.personalMovements && app.householdId ? html`<div class="household-scope" role="group" aria-label="Visibilidad">

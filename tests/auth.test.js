@@ -95,7 +95,11 @@ describe('Login, sesión y logout', () => {
     const u = await newUser();
     const noHeader = await request(app).post('/api/auth/login').send({ email: u.email, password: u.password });
     assert.equal(noHeader.status, 403);
-    const evil = await request(app).post('/api/auth/login').set('X-Requested-With', 'FINPRO').set('Origin', 'https://evil.example').send({ email: u.email, password: u.password });
+    const evil = await request(app)
+      .post('/api/auth/login')
+      .set('X-Requested-With', 'FINPRO')
+      .set('Origin', 'https://evil.example')
+      .send({ email: u.email, password: u.password });
     assert.equal(evil.status, 403);
   });
 
@@ -144,9 +148,13 @@ describe('Recuperación de contraseña', () => {
   });
 
   test('rechaza tokens inventados y contraseñas débiles', async () => {
-    const bad = await agent().post('/api/auth/reset-password').send({ token: 'x'.repeat(43), password: 'NuevaClave99' });
+    const bad = await agent()
+      .post('/api/auth/reset-password')
+      .send({ token: 'x'.repeat(43), password: 'NuevaClave99' });
     assert.equal(bad.status, 400);
-    const weak = await agent().post('/api/auth/reset-password').send({ token: 'x'.repeat(43), password: '123' });
+    const weak = await agent()
+      .post('/api/auth/reset-password')
+      .send({ token: 'x'.repeat(43), password: '123' });
     assert.equal(weak.status, 400);
   });
 });
@@ -184,7 +192,9 @@ describe('Perfil y cuenta', () => {
   test('no elimina una cuenta con movimientos ni altera su historial', async () => {
     const u = await newUser();
     const category = await categoryId(u.a);
-    const created = await u.a.post('/api/transactions').send({ type: 'gasto', amount: 4321, description: 'Registro que debe conservarse', note: '', date: '2026-10-05', categoryId: category });
+    const created = await u.a
+      .post('/api/transactions')
+      .send({ type: 'gasto', amount: 4321, description: 'Registro que debe conservarse', note: '', date: '2026-10-05', categoryId: category });
     assert.equal(created.status, 201);
 
     const deletion = await u.a.delete('/api/auth/me').send({ password: u.password });

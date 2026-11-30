@@ -2,18 +2,14 @@
 const { z } = require('zod');
 const { isValidDate } = require('../utils/period');
 
+/* eslint-disable no-control-regex -- The validator deliberately strips control characters. */
 const text = (label, max, { min = 1 } = {}) =>
   z
     .string({ message: `${label} es obligatorio.` })
     .trim()
     // elimina caracteres de control (salvo saltos de línea/tab) para evitar basura invisible
     .transform((s) => s.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ''))
-    .pipe(
-      z
-        .string()
-        .min(min, `${label} es obligatorio.`)
-        .max(max, `${label} no puede superar ${max} caracteres.`)
-    );
+    .pipe(z.string().min(min, `${label} es obligatorio.`).max(max, `${label} no puede superar ${max} caracteres.`));
 
 const optionalText = (label, max) =>
   z
@@ -35,11 +31,7 @@ const password = z
   .refine((s) => /[A-Za-z]/.test(s) && /\d/.test(s), 'La contraseña debe incluir al menos una letra y un número.');
 
 const color = z.string({ message: 'El color es obligatorio.' }).regex(/^#[0-9a-fA-F]{6}$/, 'Color inválido (use formato #RRGGBB).');
-const emoji = z
-  .string()
-  .trim()
-  .min(1, 'Elige un emoji.')
-  .max(12, 'El emoji es demasiado largo.');
+const emoji = z.string().trim().min(1, 'Elige un emoji.').max(12, 'El emoji es demasiado largo.');
 
 const money = (label, { allowZero = false } = {}) =>
   z

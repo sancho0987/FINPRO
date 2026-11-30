@@ -1,7 +1,38 @@
 'use strict';
+const crypto = require('crypto');
 const config = require('../config');
 const { setSessionCookies, clearSessionCookies } = require('./session');
 const { AppError, badRequest, forbidden, unauthorized } = require('../utils/errors');
+const { randomToken } = require('../utils/crypto');
+
+const GOOGLE_OAUTH_COOKIE = 'finpro_google_oauth';
+const oauthCookieOptions = () => ({ httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, path: '/', maxAge: 10 * 60 * 1000 });
+
+function safeNext(value) {
+  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return '/app';
+  return value;
+}
+
+function encodeOAuthState(state, next) {
+  return Buffer.from(JSON.stringify({ state, next: safeNext(next) })).toString('base64url');
+}
+
+function decodeOAuthState(value) {
+  try {
+    const payload = JSON.parse(Buffer.from(value, 'base64url').toString('utf8'));
+    if (typeof payload.state !== 'string' || payload.state.length < 20) return null;
+    return { state: payload.state, next: safeNext(payload.next) };
+  } catch {
+    return null;
+  }
+}
+
+function sameState(expected, actual) {
+  if (typeof actual !== 'string') return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(actual);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
 
 async function authRequest(path, { method = 'POST', body, accessToken, signal } = {}) {
   const headers = { apikey: config.supabaseAnonKey, 'Content-Type': 'application/json' };
@@ -22,16 +53,24 @@ async function authRequest(path, { method = 'POST', body, accessToken, signal } 
     console.warn(`[supabase-auth] ${method} ${path.split('?')[0]} status=${response.status} code=${safeCode}`);
 
     if (errorCode === 'email_address_not_authorized' || /email address not authorized/i.test(message)) {
-      throw new AppError(503, 'AUTH_EMAIL_PROVIDER_UNCONFIGURED', 'Supabase no puede enviar la confirmación a este correo. El administrador debe configurar SMTP personalizado en Supabase.');
+      throw new AppError(
+        503,
+        'AUTH_EMAIL_PROVIDER_UNCONFIGURED',
+        'Supabase no puede enviar la confirmación a este correo. El administrador debe configurar SMTP personalizado en Supabase.'
+      );
     }
     if (errorCode === 'over_email_send_rate_limit' || /email rate limit exceeded/i.test(message)) {
       throw new AppError(429, 'AUTH_EMAIL_RATE_LIMIT', 'Supabase alcanzó el límite temporal de correos. Inténtalo más tarde o configura SMTP personalizado.');
     }
     if (response.status === 400 || response.status === 422) {
-      const translated = /already registered/i.test(message) ? 'Ya existe una cuenta con ese correo.'
-        : /invalid login credentials/i.test(message) ? 'Correo o contraseña incorrectos.'
-          : /email not confirmed/i.test(message) ? 'Confirma tu correo antes de iniciar sesión.'
-            : /password/i.test(message) ? 'La contraseña no cumple los requisitos de Supabase.'
+      const translated = /already registered/i.test(message)
+        ? 'Ya existe una cuenta con ese correo.'
+        : /invalid login credentials/i.test(message)
+          ? 'Correo o contraseña incorrectos.'
+          : /email not confirmed/i.test(message)
+            ? 'Confirma tu correo antes de iniciar sesión.'
+            : /password/i.test(message)
+              ? 'La contraseña no cumple los requisitos de Supabase.'
               : 'No fue posible procesar la solicitud. Revisa los datos e inténtalo de nuevo.';
       throw new AppError(response.status === 422 ? 409 : 400, 'AUTH_VALIDATION', translated);
     }
@@ -64,13 +103,43 @@ async function login(req, res) {
   const { email, password } = req.valid.body;
   const data = await authRequest('/token?grant_type=password', { body: { email, password } });
   setAuthSession(res, data);
-  res.json({ user: { id: data.user.id, name: data.user.user_metadata?.full_name || data.user.email.split('@')[0], email: data.user.email, role: 'user', isActive: true } });
+  res.json({
+    user: { id: data.user.id, name: data.user.user_metadata?.full_name || data.user.email.split('@')[0], email: data.user.email, role: 'user', isActive: true },
+  });
+}
+
+function beginGoogle(req, res) {
+  if (!config.googleLoginEnabled) throw forbidden('El inicio de sesión con Google no está habilitado.');
+  const state = randomToken();
+  const callback = new URL('/oauth-callback.html', config.appUrl);
+  callback.searchParams.set('state', state);
+  const authorize = new URL('/auth/v1/authorize', config.supabaseUrl);
+  authorize.searchParams.set('provider', 'google');
+  authorize.searchParams.set('redirect_to', callback.toString());
+  res.cookie(GOOGLE_OAUTH_COOKIE, encodeOAuthState(state, req.query?.next), oauthCookieOptions());
+  res.redirect(authorize.toString());
+}
+
+async function completeGoogle(req, res) {
+  if (!config.googleLoginEnabled) throw forbidden('El inicio de sesión con Google no está habilitado.');
+  const saved = decodeOAuthState(req.cookies?.[GOOGLE_OAUTH_COOKIE]);
+  res.clearCookie(GOOGLE_OAUTH_COOKIE, { ...oauthCookieOptions(), maxAge: undefined });
+  if (!saved || !sameState(saved.state, req.valid.body.state)) throw forbidden('No se pudo validar el inicio de sesión con Google. Inténtalo de nuevo.');
+
+  const user = await authRequest('/user', { method: 'GET', accessToken: req.valid.body.accessToken });
+  if (!user?.id) throw new AppError(502, 'SUPABASE_AUTH', 'Supabase no devolvió el usuario de Google.');
+  setAuthSession(res, { access_token: req.valid.body.accessToken, refresh_token: req.valid.body.refreshToken, expires_in: 3600 });
+  res.json({ ok: true, next: saved.next });
 }
 
 async function logout(req, res) {
   const token = req.cookies?.finpro_sb_at;
   if (token) {
-    try { await authRequest('/logout', { accessToken: token }); } catch { /* la cookie se revoca localmente aunque la sesión ya expirara */ }
+    try {
+      await authRequest('/logout', { accessToken: token });
+    } catch {
+      /* la cookie se revoca localmente aunque la sesión ya expirara */
+    }
   }
   clearSessionCookies(res);
   res.clearCookie(config.cookieName, { httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, path: '/' });
@@ -128,16 +197,43 @@ async function changePassword(req, res) {
 async function deleteAccount(req, res) {
   await authRequest('/token?grant_type=password', { body: { email: req.user.email, password: req.valid.body.password } });
   const { error } = await req.supabase.rpc('delete_own_account');
-  if (error?.code === '55000') throw new AppError(409, 'ACCOUNT_DELETE_BLOCKED', 'No se puede eliminar esta cuenta porque dejaría movimientos o el hogar sin una atribución y titularidad seguras. Conserva la cuenta o transfiere la titularidad; no se modificaron datos.');
+  if (error?.code === '55000')
+    throw new AppError(
+      409,
+      'ACCOUNT_DELETE_BLOCKED',
+      'No se puede eliminar esta cuenta porque dejaría movimientos o el hogar sin una atribución y titularidad seguras. Conserva la cuenta o transfiere la titularidad; no se modificaron datos.'
+    );
   if (error) throw new AppError(400, 'ACCOUNT_DELETE', 'No se pudo eliminar la cuenta.');
   clearSessionCookies(res);
   res.json({ ok: true });
 }
 
 async function logoutOthers(req, res) {
-  try { await authRequest('/logout?scope=others', { accessToken: req.supabaseAccessToken }); }
-  catch { /* Supabase may reject scopes unsupported by a project; current session remains valid. */ }
+  try {
+    await authRequest('/logout?scope=others', { accessToken: req.supabaseAccessToken });
+  } catch {
+    /* Supabase may reject scopes unsupported by a project; current session remains valid. */
+  }
   res.json({ ok: true });
 }
 
-module.exports = { authRequest, register, login, logout, forgot, verifyReset, reset, completeRecovery, updateProfile, changePassword, deleteAccount, logoutOthers };
+module.exports = {
+  authRequest,
+  register,
+  login,
+  beginGoogle,
+  completeGoogle,
+  logout,
+  forgot,
+  verifyReset,
+  reset,
+  completeRecovery,
+  updateProfile,
+  changePassword,
+  deleteAccount,
+  logoutOthers,
+  safeNext,
+  encodeOAuthState,
+  decodeOAuthState,
+  GOOGLE_OAUTH_COOKIE,
+};

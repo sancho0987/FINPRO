@@ -2,7 +2,7 @@ import { api } from '../api.js';
 import { html, raw, setHtml, $, $$, money } from '../utils.js';
 import { icon } from '../icons.js';
 import { app, canManageHousehold, notifyChange } from '../store.js';
-import { toast, setLoading, showFieldErrors, clearFieldErrors, setFormError, runRules, validators as v, confirmDialog, passwordDialog, liveValidate } from '../ui.js';
+import { toast, setLoading, showFieldErrors, clearFieldErrors, setFormError, runRules, validators as v, passwordDialog, liveValidate } from '../ui.js';
 import { openCategoryModal, deleteCategory } from '../forms.js';
 
 const CURRENCIES = { COP: 'COP — Peso colombiano', USD: 'USD — Dólar estadounidense', EUR: 'EUR — Euro', MXN: 'MXN — Peso mexicano', ARS: 'ARS — Peso argentino' };

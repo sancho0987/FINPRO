@@ -27,14 +27,11 @@ const toDto = (r) => ({
 });
 
 function seedDefaults(userId) {
-  const stmt = getDb().prepare(
-    'INSERT OR IGNORE INTO categories (user_id, name, emoji, color, budget_cents, is_ant, sort_order) VALUES (?,?,?,?,?,?,?)'
-  );
+  const stmt = getDb().prepare('INSERT OR IGNORE INTO categories (user_id, name, emoji, color, budget_cents, is_ant, sort_order) VALUES (?,?,?,?,?,?,?)');
   DEFAULTS.forEach((c, i) => stmt.run(userId, c.name, c.emoji, c.color, toCents(c.budget), c.isAnt ? 1 : 0, i));
 }
 
-const list = (userId) =>
-  getDb().prepare('SELECT * FROM categories WHERE user_id = ? ORDER BY sort_order, id').all(userId).map(toDto);
+const list = (userId) => getDb().prepare('SELECT * FROM categories WHERE user_id = ? ORDER BY sort_order, id').all(userId).map(toDto);
 
 const find = (userId, id) => {
   const r = getDb().prepare('SELECT * FROM categories WHERE id = ? AND user_id = ?').get(id, userId);
@@ -65,8 +62,7 @@ function update(userId, id, c) {
 const updateBudget = (userId, id, budget) =>
   getDb().prepare('UPDATE categories SET budget_cents = ? WHERE id = ? AND user_id = ?').run(toCents(budget), id, userId);
 
-const countTransactions = (userId, id) =>
-  getDb().prepare('SELECT COUNT(*) c FROM transactions WHERE user_id = ? AND category_id = ?').get(userId, id).c;
+const countTransactions = (userId, id) => getDb().prepare('SELECT COUNT(*) c FROM transactions WHERE user_id = ? AND category_id = ?').get(userId, id).c;
 
 const countAll = (userId) => getDb().prepare('SELECT COUNT(*) c FROM categories WHERE user_id = ?').get(userId).c;
 
@@ -86,5 +82,16 @@ function resetToDefaults(userId) {
 }
 
 module.exports = {
-  DEFAULTS, seedDefaults, list, find, findByName, create, update, updateBudget, countTransactions, countAll, remove, resetToDefaults,
+  DEFAULTS,
+  seedDefaults,
+  list,
+  find,
+  findByName,
+  create,
+  update,
+  updateBudget,
+  countTransactions,
+  countAll,
+  remove,
+  resetToDefaults,
 };

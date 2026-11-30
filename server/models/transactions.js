@@ -19,7 +19,21 @@ const toDto = (r, antLimitCents = 0) => ({
   categoryId: r.category_id,
   memberId: r.member_id,
   category: { id: r.category_id, name: r.category_name, emoji: r.category_emoji, color: r.category_color },
-  member: r.member_id ? { id: r.member_id, name: r.member_name, emoji: r.member_emoji, color: r.member_color, avatar: (() => { try { return JSON.parse(r.member_avatar_json || '{}'); } catch { return {}; } })() } : null,
+  member: r.member_id
+    ? {
+        id: r.member_id,
+        name: r.member_name,
+        emoji: r.member_emoji,
+        color: r.member_color,
+        avatar: (() => {
+          try {
+            return JSON.parse(r.member_avatar_json || '{}');
+          } catch {
+            return {};
+          }
+        })(),
+      }
+    : null,
   isAnt: r.type === 'gasto' && (!!r.category_is_ant || (antLimitCents > 0 && r.amount_cents < antLimitCents)),
   createdAt: r.created_at,
   updatedAt: r.updated_at,
@@ -33,19 +47,40 @@ function find(userId, id, antLimitCents = 0) {
 function buildWhere(userId, f) {
   const where = ['t.user_id = ?'];
   const params = [userId];
-  if (f.from) { where.push('t.date >= ?'); params.push(f.from); }
-  if (f.to) { where.push('t.date <= ?'); params.push(f.to); }
-  if (f.type) { where.push('t.type = ?'); params.push(f.type); }
-  if (f.categoryId) { where.push('t.category_id = ?'); params.push(f.categoryId); }
+  if (f.from) {
+    where.push('t.date >= ?');
+    params.push(f.from);
+  }
+  if (f.to) {
+    where.push('t.date <= ?');
+    params.push(f.to);
+  }
+  if (f.type) {
+    where.push('t.type = ?');
+    params.push(f.type);
+  }
+  if (f.categoryId) {
+    where.push('t.category_id = ?');
+    params.push(f.categoryId);
+  }
   if (f.memberId === 'none') where.push('t.member_id IS NULL');
-  else if (f.memberId) { where.push('t.member_id = ?'); params.push(f.memberId); }
+  else if (f.memberId) {
+    where.push('t.member_id = ?');
+    params.push(f.memberId);
+  }
   if (f.q) {
     where.push("(t.description LIKE ? ESCAPE '\\' OR t.note LIKE ? ESCAPE '\\')");
     const like = `%${f.q.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
     params.push(like, like);
   }
-  if (f.minAmount !== undefined) { where.push('t.amount_cents >= ?'); params.push(toCents(f.minAmount)); }
-  if (f.maxAmount !== undefined) { where.push('t.amount_cents <= ?'); params.push(toCents(f.maxAmount)); }
+  if (f.minAmount !== undefined) {
+    where.push('t.amount_cents >= ?');
+    params.push(toCents(f.minAmount));
+  }
+  if (f.maxAmount !== undefined) {
+    where.push('t.amount_cents <= ?');
+    params.push(toCents(f.maxAmount));
+  }
   return { sql: where.join(' AND '), params };
 }
 
@@ -66,9 +101,7 @@ function list(userId, f, antLimitCents = 0) {
     .get(...params);
   const limit = f.limit || 20;
   const page = f.page || 1;
-  const rows = db
-    .prepare(`${SELECT} WHERE ${sql} ORDER BY ${sortCol} ${dir}, t.id DESC LIMIT ? OFFSET ?`)
-    .all(...params, limit, (page - 1) * limit);
+  const rows = db.prepare(`${SELECT} WHERE ${sql} ORDER BY ${sortCol} ${dir}, t.id DESC LIMIT ? OFFSET ?`).all(...params, limit, (page - 1) * limit);
   return {
     items: rows.map((r) => toDto(r, antLimitCents)),
     total: totals.total,
@@ -106,9 +139,7 @@ function listForReport(userId, filters, antLimitCents) {
 
 function create(userId, t) {
   const info = getDb()
-    .prepare(
-      'INSERT INTO transactions (user_id, category_id, member_id, type, amount_cents, description, note, date) VALUES (?,?,?,?,?,?,?,?)'
-    )
+    .prepare('INSERT INTO transactions (user_id, category_id, member_id, type, amount_cents, description, note, date) VALUES (?,?,?,?,?,?,?,?)')
     .run(userId, t.categoryId, t.memberId ?? null, t.type, toCents(t.amount), t.description, t.note || '', t.date);
   return info.lastInsertRowid;
 }

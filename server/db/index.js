@@ -8,17 +8,23 @@ let db = null;
 
 // Pequeño envoltorio para ofrecer transaction() sobre node:sqlite
 function enhance(conn) {
-  conn.transaction = (fn) => (...args) => {
-    conn.exec('BEGIN');
-    try {
-      const result = fn(...args);
-      conn.exec('COMMIT');
-      return result;
-    } catch (err) {
-      try { conn.exec('ROLLBACK'); } catch { /* ya revertida */ }
-      throw err;
-    }
-  };
+  conn.transaction =
+    (fn) =>
+    (...args) => {
+      conn.exec('BEGIN');
+      try {
+        const result = fn(...args);
+        conn.exec('COMMIT');
+        return result;
+      } catch (err) {
+        try {
+          conn.exec('ROLLBACK');
+        } catch {
+          /* ya revertida */
+        }
+        throw err;
+      }
+    };
   return conn;
 }
 
@@ -28,8 +34,16 @@ function runMigrations(conn) {
     applied_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
   )`);
   const dir = path.join(__dirname, 'migrations');
-  const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
-  const applied = new Set(conn.prepare('SELECT name FROM schema_migrations').all().map((r) => r.name));
+  const files = fs
+    .readdirSync(dir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort();
+  const applied = new Set(
+    conn
+      .prepare('SELECT name FROM schema_migrations')
+      .all()
+      .map((r) => r.name)
+  );
   const applyOne = conn.transaction((file) => {
     conn.exec(fs.readFileSync(path.join(dir, file), 'utf8'));
     conn.prepare('INSERT INTO schema_migrations (name) VALUES (?)').run(file);

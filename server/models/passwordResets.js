@@ -15,7 +15,6 @@ function findValid(token) {
   return row;
 }
 
-const markUsed = (id) =>
-  getDb().prepare("UPDATE password_resets SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").run(id);
+const markUsed = (id) => getDb().prepare("UPDATE password_resets SET used_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").run(id);
 
 module.exports = { create, findValid, markUsed };

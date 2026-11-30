@@ -11,16 +11,20 @@ const publicUser = (r) =>
     isActive: !!r.is_active,
     createdAt: r.created_at,
     lastLoginAt: r.last_login_at,
-    avatar: (() => { try { return JSON.parse(r.avatar_json || '{}'); } catch { return {}; } })(),
+    avatar: (() => {
+      try {
+        return JSON.parse(r.avatar_json || '{}');
+      } catch {
+        return {};
+      }
+    })(),
   };
 
 const findByEmail = (email) => getDb().prepare('SELECT * FROM users WHERE email = ?').get(email);
 const findById = (id) => getDb().prepare('SELECT * FROM users WHERE id = ?').get(id);
 
 function create({ name, email, passwordHash, role = 'user' }) {
-  const info = getDb()
-    .prepare('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)')
-    .run(name, email, passwordHash, role);
+  const info = getDb().prepare('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)').run(name, email, passwordHash, role);
   return findById(info.lastInsertRowid);
 }
 
@@ -36,7 +40,9 @@ function update(id, fields) {
   }
   if (!sets.length) return findById(id);
   sets.push("updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')");
-  getDb().prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`).run(...vals, id);
+  getDb()
+    .prepare(`UPDATE users SET ${sets.join(', ')} WHERE id = ?`)
+    .run(...vals, id);
   return findById(id);
 }
 
@@ -53,27 +59,27 @@ function registerFailedLogin(id, max, lockMinutes) {
 }
 
 function registerSuccessfulLogin(id) {
-  getDb()
-    .prepare("UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
-    .run(id);
+  getDb().prepare("UPDATE users SET failed_attempts = 0, locked_until = NULL, last_login_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?").run(id);
 }
 
 function clearLock(id) {
   getDb().prepare('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = ?').run(id);
 }
 
-const countActiveAdmins = () =>
-  getDb().prepare("SELECT COUNT(*) c FROM users WHERE role = 'admin' AND is_active = 1").get().c;
+const countActiveAdmins = () => getDb().prepare("SELECT COUNT(*) c FROM users WHERE role = 'admin' AND is_active = 1").get().c;
 
 function list({ q, role, status, page = 1, limit = 20 }) {
   const where = [];
   const params = [];
   if (q) {
-    where.push('(u.name LIKE ? ESCAPE \'\\\' OR u.email LIKE ? ESCAPE \'\\\')');
+    where.push("(u.name LIKE ? ESCAPE '\\' OR u.email LIKE ? ESCAPE '\\')");
     const like = `%${q.replace(/[\\%_]/g, (c) => '\\' + c)}%`;
     params.push(like, like);
   }
-  if (role) { where.push('u.role = ?'); params.push(role); }
+  if (role) {
+    where.push('u.role = ?');
+    params.push(role);
+  }
   if (status === 'active') where.push('u.is_active = 1');
   if (status === 'inactive') where.push('u.is_active = 0');
   const w = where.length ? 'WHERE ' + where.join(' AND ') : '';
@@ -113,6 +119,16 @@ function stats() {
 }
 
 module.exports = {
-  publicUser, findByEmail, findById, create, update, registerFailedLogin, registerSuccessfulLogin,
-  clearLock, countActiveAdmins, list, remove, stats,
+  publicUser,
+  findByEmail,
+  findById,
+  create,
+  update,
+  registerFailedLogin,
+  registerSuccessfulLogin,
+  clearLock,
+  countActiveAdmins,
+  list,
+  remove,
+  stats,
 };

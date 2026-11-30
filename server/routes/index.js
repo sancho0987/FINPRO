@@ -12,12 +12,13 @@ const txC = require('../controllers/transactionsController');
 const repC = require('../controllers/reportsController');
 const dataC = require('../controllers/dataController');
 const adminC = require('../controllers/adminController');
+const { checkSQLite, makeHealthHandler } = require('../services/healthService');
 
 const api = express.Router();
 
-api.get('/health', (_req, res) => res.json({ ok: true, name: 'finpro', time: new Date().toISOString() }));
+api.get('/health', makeHealthHandler({ database: 'sqlite', check: checkSQLite }));
 
-api.get('/public-config', (_req, res) => res.json({ allowRegistration: require('../config').allowRegistration }));
+api.get('/public-config', (_req, res) => res.json({ allowRegistration: require('../config').allowRegistration, googleLoginEnabled: false }));
 
 // ── Autenticación ──
 api.post('/auth/register', authLimiter, validate('body', S.auth.register), authC.register);

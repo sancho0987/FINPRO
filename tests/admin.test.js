@@ -7,7 +7,13 @@ const { getDb } = require('../server/db');
 describe('Panel de administración', () => {
   test('un usuario normal recibe 403 en todas las rutas de admin', async () => {
     const u = await newUser();
-    for (const [m, p] of [['get', '/api/admin/users'], ['get', '/api/admin/stats'], ['patch', '/api/admin/users/1'], ['delete', '/api/admin/users/1'], ['post', '/api/admin/users/1/send-reset']]) {
+    for (const [m, p] of [
+      ['get', '/api/admin/users'],
+      ['get', '/api/admin/stats'],
+      ['patch', '/api/admin/users/1'],
+      ['delete', '/api/admin/users/1'],
+      ['post', '/api/admin/users/1/send-reset'],
+    ]) {
       const r = await u.a[m](p).send({ role: 'admin' });
       assert.equal(r.status, 403, `${m} ${p}`);
     }

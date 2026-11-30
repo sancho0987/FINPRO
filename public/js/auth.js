@@ -49,8 +49,14 @@ async function submit(rules, call, onOk) {
 }
 
 if (page === 'login') {
-  api.get('/api/public-config').then((c) => { if (!c.allowRegistration) $('#register-link').hidden = true; }).catch(() => {});
   const params = new URLSearchParams(location.search);
+  api.get('/api/public-config').then((config) => {
+    if (!config.allowRegistration) $('#register-link').hidden = true;
+    if (!config.googleLoginEnabled) return;
+    $('#google-login a').href = '/api/auth/oauth/google?' + new URLSearchParams({ next: safeNext(params.get('next')) });
+    $('#google-login').hidden = false;
+  }).catch(() => {});
+  if (params.has('oauthError')) setFormError(form, 'No se pudo iniciar sesión con Google. Vuelve a intentarlo.');
   const registerLink = $('#register-link a');
   if (registerLink && params.get('next')) registerLink.href = `/register.html?next=${encodeURIComponent(safeNext(params.get('next')))}`;
   if (params.get('expired')) setFormError(form, 'Tu sesión expiró. Inicia sesión de nuevo.');

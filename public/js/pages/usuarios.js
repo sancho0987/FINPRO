@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { html, raw, setHtml, $, $$, fmtDate, debounce } from '../utils.js';
+import { html, raw, setHtml, $, fmtDate, debounce } from '../utils.js';
 import { icon } from '../icons.js';
 import { app } from '../store.js';
 import { toast, confirmDialog } from '../ui.js';

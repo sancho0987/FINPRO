@@ -3,13 +3,12 @@ const config = require('./config');
 const { createApp } = require('./app');
 const { closeDb } = require('./db');
 const sessions = require('./models/sessions');
+const { logger } = require('./utils/logger');
 
 const app = createApp();
 const server = app.listen(config.port, () => {
-  console.log(`\n  FINPRO listo →  ${config.appUrl}   (${config.nodeEnv})`);
-  if (config.useSupabase) console.log('  ✓ Supabase Auth + PostgreSQL habilitados (RLS por usuario/hogar).');
-  if (!config.smtp.enabled && !config.useSupabase) console.log('  ⚠ SMTP no configurado: los enlaces de recuperación se imprimen en esta consola.');
-  console.log('');
+  logger.info({ url: config.appUrl, environment: config.nodeEnv, database: config.useSupabase ? 'supabase' : 'sqlite' }, 'FINPRO started');
+  if (!config.smtp.enabled && !config.useSupabase) logger.warn('SMTP is not configured; reset links are logged locally.');
 });
 
 const purge = config.useSupabase ? null : setInterval(() => sessions.purgeExpired(), 60 * 60 * 1000);
@@ -24,3 +23,11 @@ function shutdown() {
 }
 process.on('SIGINT', shutdown);
 process.on('SIGTERM', shutdown);
+process.on('uncaughtException', (err) => {
+  logger.fatal({ err }, 'Uncaught exception');
+  shutdown();
+});
+process.on('unhandledRejection', (err) => {
+  logger.fatal({ err }, 'Unhandled rejection');
+  shutdown();
+});

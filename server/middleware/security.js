@@ -1,8 +1,11 @@
 'use strict';
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const { RedisStore } = require('rate-limit-redis');
+const { createClient } = require('redis');
 const config = require('../config');
 const { AppError } = require('../utils/errors');
+const { logger } = require('../utils/logger');
 
 const helmetMw = () =>
   helmet({
@@ -48,18 +51,33 @@ function csrfGuard(req, _res, next) {
   next();
 }
 
-const limiter = (opts) =>
+let redisClient = null;
+if (config.rateLimit.enabled && config.redisUrl) {
+  redisClient = createClient({ url: config.redisUrl });
+  redisClient.on('error', (err) => logger.error({ err }, 'Rate-limit Redis client error'));
+  redisClient.connect().catch((err) => logger.error({ err }, 'Rate-limit Redis connection failed'));
+}
+
+const limiter = (opts, prefix) =>
   config.rateLimit.enabled
     ? rateLimit({
         standardHeaders: true,
         legacyHeaders: false,
+        ...(redisClient
+          ? {
+              store: new RedisStore({
+                prefix,
+                sendCommand: (...args) => redisClient.sendCommand(args),
+              }),
+            }
+          : {}),
         handler: (_req, res) =>
           res.status(429).json({ error: { code: 'RATE_LIMIT', message: 'Demasiados intentos. Espera unos minutos e inténtalo de nuevo.' } }),
         ...opts,
       })
     : (_req, _res, next) => next();
 
-const authLimiter = limiter({ windowMs: 15 * 60 * 1000, limit: 20 });
-const apiLimiter = limiter({ windowMs: 60 * 1000, limit: 300 });
+const authLimiter = limiter({ windowMs: 15 * 60 * 1000, limit: 20 }, 'finpro:rl:auth:');
+const apiLimiter = limiter({ windowMs: 60 * 1000, limit: 300 }, 'finpro:rl:api:');
 
 module.exports = { helmetMw, csrfGuard, authLimiter, apiLimiter };

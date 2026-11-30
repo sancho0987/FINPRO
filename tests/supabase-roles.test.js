@@ -25,7 +25,11 @@ test('role migration keeps creator attribution immutable during manager edits', 
 
 test('production compatibility preflight contains only read-only SELECT statements', () => {
   const sql = fs.readFileSync(path.join(__dirname, '../supabase/verification/preflight_006_008.sql'), 'utf8');
-  const statements = sql.replace(/^\s*--.*$/gm, '').split(';').map((s) => s.trim()).filter(Boolean);
+  const statements = sql
+    .replace(/^\s*--.*$/gm, '')
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
   assert.ok(statements.length >= 10);
   for (const statement of statements) {
     assert.match(statement, /^(?:select\b|with\b[\s\S]*\)\s*select\b)/i);
@@ -35,39 +39,59 @@ test('production compatibility preflight contains only read-only SELECT statemen
 
 test('Supabase delegates membership changes to the role-checking RPC', async () => {
   let call;
-  const req = { householdId: 'house-1', supabase: {
-    rpc: async (...args) => { call = args; return { data: null, error: null }; },
-  } };
+  const req = {
+    householdId: 'house-1',
+    supabase: {
+      rpc: async (...args) => {
+        call = args;
+        return { data: null, error: null };
+      },
+    },
+  };
 
   await manageHouseholdMember(req, { userId: 'member-2', role: 'member', isActive: false });
 
   assert.equal(call[0], 'manage_household_member');
   assert.deepEqual(call[1], {
-    p_household_id: 'house-1', p_user_id: 'member-2', p_role: 'member', p_is_active: false, p_remove: false,
+    p_household_id: 'house-1',
+    p_user_id: 'member-2',
+    p_role: 'member',
+    p_is_active: false,
+    p_remove: false,
   });
 });
 
 test('Supabase routes member removal through the guarded membership RPC', async () => {
   let call;
-  const req = { householdId: 'house-1', supabase: {
-    rpc: async (...args) => { call = args; return { data: null, error: null }; },
-  } };
+  const req = {
+    householdId: 'house-1',
+    supabase: {
+      rpc: async (...args) => {
+        call = args;
+        return { data: null, error: null };
+      },
+    },
+  };
 
   await manageHouseholdMember(req, { userId: 'member-3', remove: true });
 
   assert.equal(call[0], 'manage_household_member');
   assert.deepEqual(call[1], {
-    p_household_id: 'house-1', p_user_id: 'member-3', p_role: null, p_is_active: null, p_remove: true,
+    p_household_id: 'house-1',
+    p_user_id: 'member-3',
+    p_role: null,
+    p_is_active: null,
+    p_remove: true,
   });
 });
 
 test('membership RPC errors are not reported as successful changes', async () => {
-  const req = { householdId: 'house-1', supabase: {
-    rpc: async () => ({ data: null, error: { code: '42501' } }),
-  } };
+  const req = {
+    householdId: 'house-1',
+    supabase: {
+      rpc: async () => ({ data: null, error: { code: '42501' } }),
+    },
+  };
 
-  await assert.rejects(
-    manageHouseholdMember(req, { userId: 'owner-1', role: 'member' }),
-    (error) => error.status === 403 && error.code === 'SUPABASE_DATA'
-  );
+  await assert.rejects(manageHouseholdMember(req, { userId: 'owner-1', role: 'member' }), (error) => error.status === 403 && error.code === 'SUPABASE_DATA');
 });

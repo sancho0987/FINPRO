@@ -56,7 +56,9 @@ describe('Avatares personalizados', () => {
     assert.equal((await other.patch(`/api/members/${member.id}/avatar`).send(AVATAR)).status, 404);
 
     const category = await categoryId(a);
-    const tx = await a.post('/api/transactions').send({ type: 'gasto', amount: 1000, description: 'Café', note: '', date: '2026-11-01', categoryId: category, memberId: member.id });
+    const tx = await a
+      .post('/api/transactions')
+      .send({ type: 'gasto', amount: 1000, description: 'Café', note: '', date: '2026-11-01', categoryId: category, memberId: member.id });
     assert.equal(tx.status, 201, JSON.stringify(tx.body));
     assert.deepEqual(tx.body.transaction.member.avatar, AVATAR);
     const summary = await a.get('/api/reports/summary?year=2026&month=10&today=2026-11-24');
@@ -78,8 +80,11 @@ describe('Avatares personalizados', () => {
     const migration = readFileSync('supabase/migrations/202611260001_family_avatars.sql', 'utf8');
     const api = readFileSync('server/supabase/api.js', 'utf8');
     assert.match(migration, /add column if not exists avatar jsonb not null default '\{\}'::jsonb/i);
-    assert.ok(api.includes("profiles').update({ avatar: req.valid.body }).eq('id', req.user.id)"));
-    assert.ok(api.includes("family_members').update({ avatar: req.valid.body }).eq('household_id', req.householdId).eq('id', req.params.id)"));
+    assert.match(api, /profiles'\)\.update\(\{ avatar: req\.valid\.body \}\)\.eq\('id', req\.user\.id\)/);
+    assert.match(
+      api,
+      /family_members'\)\s*\.update\(\{ avatar: req\.valid\.body \}\)\s*\.eq\('household_id', req\.householdId\)\s*\.eq\('id', req\.params\.id\)/
+    );
     assert.doesNotMatch(migration, /drop\s+|delete\s+from|truncate\s+/i);
   });
 
@@ -210,7 +215,7 @@ describe('Avatares personalizados', () => {
   test('el editor ofrece pocos accesorios compatibles y evita controles de catálogo innecesarios', () => {
     const catalog = readFileSync('public/js/components/avatar-catalog.js', 'utf8');
     const editor = readFileSync('public/js/components/avatar-editor.js', 'utf8');
-    const accessories = [...catalog.matchAll(/^  \{ id: '([a-z0-9-]+)', name: '[^']+', category: '[^']+', slot:/gm)].map((item) => item[1]);
+    const accessories = [...catalog.matchAll(/^ {2}\{ id: '([a-z0-9-]+)', name: '[^']+', category: '[^']+', slot:/gm)].map((item) => item[1]);
     assert.ok(accessories.length >= 100, `hay ${accessories.length} accesorios detallados`);
     assert.equal(new Set(accessories).size, accessories.length, 'los accesorios tienen identificadores únicos');
     assert.match(catalog, /export function isAccessoryCompatible/);
