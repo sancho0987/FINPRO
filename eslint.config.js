@@ -26,7 +26,7 @@ module.exports = [
   },
   {
     files: ['supabase/verification/run_households_browser_local.cjs'],
-    languageOptions: { globals: { window: 'readonly', document: 'readonly', getComputedStyle: 'readonly' } },
+    languageOptions: { globals: { window: 'readonly', document: 'readonly', getComputedStyle: 'readonly', MouseEvent: 'readonly' } },
   },
   {
     files: ['public/**/*.{js,mjs}'],
