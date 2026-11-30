@@ -75,13 +75,18 @@ function illustratedHairOverlay(style, color) {
   return `<g fill="${color}" stroke="${stroke}" stroke-width="2.3" stroke-linejoin="round" stroke-linecap="round">${path}<path d="M40 34q8-15 21-15m7-2q11 0 17 8" fill="none" stroke="#fff" stroke-opacity=".3" stroke-width="2.3"/></g>`;
 }
 
-const FITTED_HEADWEAR = new Set(['cap', 'beanie', 'hat']);
+// Ancho y altura desde la costura que descansa sobre la frente.
+const FITTED_HEADWEAR = {
+  cap: { width: 80, rise: 35, y: 43 },
+  beanie: { width: 80, rise: 35, y: 42 },
+  hat: { width: 72, rise: 34, y: 43 },
+};
 
 function accessoryLayer(id, a) {
   const ink = '#293747';
   const accent = a.clothingColor;
-  const glasses = `<g fill="none" stroke="${ink}" stroke-width="3.2" stroke-linecap="round"><rect x="41" y="53" width="19" height="15" rx="6"/><rect x="68" y="53" width="19" height="15" rx="6"/><path d="M60 59h8m-27 0-5-2m51 2 5-2"/></g>`;
-  const roundGlasses = `<g fill="${id === 'sunglasses' ? '#334155' : 'none'}" stroke="${ink}" stroke-width="3"><circle cx="51" cy="60" r="9"/><circle cx="77" cy="60" r="9"/><path d="M60 60h8"/></g>`;
+  const glasses = `<g fill="none" stroke="${ink}" stroke-width="2.35" stroke-linecap="round"><rect x="41" y="53" width="19" height="15" rx="6"/><rect x="68" y="53" width="19" height="15" rx="6"/><path d="M60 59h8m-27 0-5-2m51 2 5-2"/></g>`;
+  const roundGlasses = `<g fill="${id === 'sunglasses' ? '#334155' : 'none'}" stroke="${ink}" stroke-width="2.35"><circle cx="51" cy="60" r="8.5"/><circle cx="77" cy="60" r="8.5"/><path d="M59.5 60h9"/></g>`;
   const headwear = {
     cap: `<g stroke="${ink}" stroke-width="1.5" stroke-linejoin="round">
       <path d="M25 45c-2-16 6-29 20-33 20-6 43 0 51 16 3 6 5 12 5 17Z" fill="${accent}"/>
@@ -202,28 +207,34 @@ const EDITABLE_ACCESSORY_FIT = {
 };
 
 function accessoryTransform(item, fit) {
-  const { x: ax, y: ay } = item.anchor;
+  const { x: ax, y: ay } = fit.anchor || item.anchor;
   const { x: px, y: py } = item.position;
   const { x, y, scaleX, scaleY, rotation } = fit;
   return `translate(${x + px} ${y + py}) rotate(${rotation}) scale(${scaleX} ${scaleY}) translate(${-ax} ${-ay})`;
 }
 
 function fittedHeadwear(a, illustrated) {
-  const id = a.accessories.find((accessory) => FITTED_HEADWEAR.has(accessory));
+  const id = a.accessories.find((accessory) => Object.hasOwn(FITTED_HEADWEAR, accessory));
   if (!id) return null;
   const fit = illustrated
     ? AVATAR_CHARACTER_ACCESSORY_FIT[a.character]?.headwear
     : { targetX: 64, targetY: 42, width: a.faceShape === 'round' || a.appearance === 'masculine' ? 88 : 83, rotation: 0 };
   if (!fit) return null;
   const { targetX: x, targetY: y, width, rotation } = fit;
-  const scaleX = width / 80;
-  const offsetY = illustrated ? Math.max(0, 29 - y) : 0;
-  const scaleY = Math.min(scaleX, (y + offsetY - 3) / 34);
   const item = AVATAR_ACCESSORIES.find((entry) => entry.id === id);
-  return { id, offsetY, transform: accessoryTransform(item, { x, y, scaleX, scaleY, rotation }) };
+  const shape = FITTED_HEADWEAR[id];
+  const scaleX = width / (illustrated ? shape.width : 80);
+  const anchor = illustrated ? { x: 64, y: shape.y } : item.anchor;
+  // Da espacio al gorro dentro del círculo, con un desplazamiento mínimo.
+  const top = 64 - Math.sqrt(64 ** 2 - (Math.abs(x - 64) + width / 4) ** 2);
+  const offsetY = illustrated ? Math.max(0, Math.min(8, top + 3 + shape.rise * scaleX * .65 - y)) : 0;
+  const scaleY = illustrated ? Math.min(scaleX, (y + offsetY - top - 3) / shape.rise) : Math.min(scaleX, (y - 3) / 34);
+  const transform = accessoryTransform(item, { anchor, x, y, scaleX, scaleY, rotation });
+  const clip = illustrated ? `M-192 -192H33V${anchor.y}H95V-192H320V512H-192Z` : 'M-128 42h384v512h-384Z';
+  return { id, offsetY, transform, clip };
 }
 
-function accessoryMarkup(a, { illustrated, headwear, crownClipId, behind = false }) {
+function accessoryMarkup(a, { illustrated, headwear, crownClipId, avatarId, behind = false }) {
   const items = (a.accessories || []).map((id) => AVATAR_ACCESSORIES.find((item) => item.id === id))
     .filter((item) => !illustrated || item.id !== 'beard-full' || AVATAR_CHARACTER_ACCESSORY_FIT[a.character]?.['beard-full'])
     .filter((item) => (item.renderStage === 'behind') === behind)
@@ -235,6 +246,7 @@ function accessoryMarkup(a, { illustrated, headwear, crownClipId, behind = false
       ? portraitFit?.[item.id] || (item.slot === 'headwear' ? null : portraitFit?.[item.slot])
       : EDITABLE_ACCESSORY_FIT[item.slot]) || {};
     const transform = headwear?.id === item.id ? headwear.transform : accessoryTransform(item, {
+      anchor: fit.anchor,
       x: fit.targetX ?? (target.x + (fit.x || 0)),
       y: fit.targetY ?? (target.y + (fit.y || 0)),
       scaleX: fit.scaleX ?? item.scale,
@@ -242,6 +254,11 @@ function accessoryMarkup(a, { illustrated, headwear, crownClipId, behind = false
       rotation: item.rotation + (fit.rotation || 0),
     });
     const layer = `<g data-accessory="${item.id}" data-anchor="${item.anchorKey}" data-layer="${item.layer}" transform="${transform}">${accessoryLayer(item.id, a)}</g>`;
+    if (fit.inFrontOfCollar) {
+      // La mano levantada del retrato queda delante de la bufanda.
+      const clip = `${avatarId}-${item.id}-collar`;
+      return `<defs><clipPath id="${clip}"><path clip-rule="evenodd" d="M0 0H128V128H0Z ${fit.inFrontOfCollar}"/></clipPath></defs><g clip-path="url(#${clip})">${layer}</g>`;
+    }
     return crownClipId && item.slot === 'hair' ? `<g clip-path="url(#${crownClipId})">${layer}</g>` : layer;
   }).join('');
 }
@@ -277,17 +294,16 @@ function renderSvg(a, color) {
   const characterArt = artwork
     ? illustratedPortraitMarkup(artwork)
     : editablePortrait(a, SKIN[a.skin], uniqueId);
-  // El borde del recorte usa la misma posición, inclinación y escala que
-  // el ala. El cabello visible cae por debajo del sombrero.
+  // El recorte acompaña la banda y deja visibles los lados del retrato.
   const crownClipId = headwear ? `${uniqueId}-crown` : null;
-  const crownClip = headwear ? `<clipPath id="${crownClipId}"><path d="M-128 42h384v512h-384Z" transform="${headwear.transform}"/></clipPath>` : '';
+  const crownClip = headwear ? `<clipPath id="${crownClipId}"><path d="${headwear.clip}" transform="${headwear.transform}"/></clipPath>` : '';
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="${esc(a.label || 'Avatar familiar')}" class="avatar-art${custom ? ' avatar-art-editable' : ''}">
     <defs>${background}${crownClip}</defs>
     <circle cx="64" cy="64" r="64" fill="url(#${uniqueId})"/>
     <g${headwear?.offsetY ? ` transform="translate(0 ${headwear.offsetY})"` : ''}>
       ${accessoryMarkup(a, { illustrated, behind: true })}
       ${headwear ? `<g clip-path="url(#${crownClipId})">${characterArt}</g>` : characterArt}
-      ${accessoryMarkup(a, { illustrated, headwear, crownClipId })}
+      ${accessoryMarkup(a, { illustrated, headwear, crownClipId, avatarId: uniqueId })}
     </g>
   </svg>`;
 }

@@ -318,53 +318,110 @@ const PORTRAIT_ANCHOR_TUNING = {
   noor: { nose: [0, 8], mouth: [0, 7], chin: [0, 7], ears: [0, -16], neck: [0, 5] },
 };
 const DEFAULT_PORTRAIT_TUNING = { eyes: [0, 4], nose: [0, -10], mouth: [0, -12], chin: [0, -5], headTop: [0, -18], ears: [0, -12], neck: [0, -4], lowerFace: [0, -6] };
-// Coordenadas sobre el recorte de 128 × 128. Cada montura usa el punto
-// medio, la separación y la inclinación de los ojos de ese retrato.
+// Puntos en el recorte de 128 × 128, en el orden en que se ven en pantalla.
+// crown y neck indican el centro, el ancho útil y la inclinación en grados.
+// Un retrato con una pieza dibujada (por ejemplo, las gafas de Lucas) puede
+// omitir ese punto para evitar ofrecer un segundo accesorio encima.
 const PORTRAIT_LANDMARKS = {
-  //                 ojos (x1, y1, x2, y2)     ala (x, y, ancho, giro)   cuello (x, y)
-  luna:      { eyes: [64, 61, 84, 57], crown: [67, 43, 75, -7], neck: [72, 94] },
-  mateo:     { eyes: [53, 56, 73, 53], crown: [56, 36, 69, -9], neck: [63, 83], beard: [66, 68, .76, .51, -8] },
-  zoe:       { eyes: [60, 42, 76, 36], crown: [62, 26, 76, -13], neck: [66, 72] },
-  ines:      { eyes: [61, 51, 80, 48], crown: [68, 34, 71, -7], neck: [69, 83] },
-  diego:     { eyes: [52, 52, 72, 48], crown: [59, 32, 64, -9], neck: [53, 84], beard: [55, 67, .75, .56, -12] },
-  amara:     { eyes: [65, 33, 82, 32], crown: [64, 18, 71, -5], neck: [62, 63] },
-  tomas:     { eyes: [57, 36, 73, 32], crown: [59, 20, 70, -10], neck: [67, 66] },
-  valentina: { eyes: [51, 54, 70, 49], crown: [59, 34, 84, -9], neck: [69, 88] },
-  kai:       { eyes: [42, 43, 57, 39], crown: [47, 29, 72, -8], neck: [59, 68] },
-  omar:      { eyes: [56, 36, 72, 32], crown: [56, 20, 69, -13], neck: [64, 66] },
-  rafa:      { eyes: [45, 28, 60, 23], crown: [55, 13, 76, -11], neck: [63, 56] },
-  sofia:     { eyes: [75, 45, 89, 41], crown: [70, 31, 77, -11], neck: [84, 75] },
-  alma:      { eyes: [63, 56, 80, 51], crown: [64, 38, 83, -8], neck: [73, 84] },
-  lucas:     { crown: [66, 19, 72, -11], neck: [75, 65] },
-  noor:      { eyes: [58, 28, 72, 27], crown: [54, 13, 66, -5], neck: [59, 61] },
-  inesa:     { eyes: [41, 56, 59, 52], crown: [58, 41, 81, -8], neck: [55, 88] },
-  michi:     { eyes: [59, 78, 85, 71] },
-  kiwi:      { eyes: [67, 44, 93, 52] },
-  bruno:     { eyes: [50, 51, 74, 44], neck: [60, 92] },
-  zorro:     { eyes: [63, 43, 89, 36] },
+  luna: { eyes: [64, 61, 85, 57], crown: [68, 41, 58, -9], neck: [73, 93, 31, -7] },
+  mateo: { eyes: [53, 56, 72, 53], crown: [56, 37, 60, -10], neck: [62, 86, 33, -7], beard: [64, 71, .72, .55, -8] },
+  zoe: { eyes: [55, 43, 74, 36], crown: [58, 24, 65, -13], neck: [65, 74, 31, -12] },
+  ines: { eyes: [59, 52, 78, 48], crown: [64, 35, 57, -8], neck: [68, 85, 33, -8] },
+  diego: { eyes: [58, 49, 75, 54], crown: [62, 35, 54, 8], neck: [55, 88, 34, 5], beard: [64, 74, 0.68, 0.51, 9] },
+  amara: { eyes: [65, 33, 86, 36], crown: [67, 19, 58, 6], neck: [66, 67, 32, -4] },
+  tomas: { eyes: [55, 34, 73, 30], crown: [60, 21, 61, -12], neck: [67, 68, 34, -9] },
+  valentina: { eyes: [55, 52, 73, 46], crown: [59, 35, 57, -13], neck: [68, 90, 34, -12] },
+  kai: { eyes: [47, 52, 63, 45], crown: [53, 29, 57, -15], neck: [68, 96, 41, -11], inFrontOfCollar: 'M43 69H70L75 75 73 82 71 89 69 95 65 103 60 109 54 113 46 118 42 108Z' },
+  omar: { eyes: [55, 37, 74, 32], crown: [54, 20, 57, -14], neck: [65, 74, 39, -9] },
+  rafa: { eyes: [44, 36, 61, 30], crown: [53, 19, 59, -15], neck: [63, 63, 36, -13] },
+  sofia: { eyes: [66, 48, 84, 44], crown: [71, 29, 60, -12], neck: [79, 80, 31, -9] },
+  alma: { eyes: [69, 54, 87, 49], crown: [68, 37, 50, -14], neck: [70, 87, 32, -11] },
+  lucas: { crown: [66, 19, 62, -11], neck: [75, 62, 29, -9] },
+  noor: { eyes: [60, 25, 76, 29], crown: [59, 16, 57, 3], neck: [61, 60, 32, -6] },
+  inesa: { eyes: [42, 61, 60, 55], crown: [58, 43, 63, -11], neck: [55, 90, 31, -9] },
+  michi: { eyes: [61, 74, 86, 71], crown: [68, 54, 35, -7] },
+  kiwi: { eyes: [66, 44, 93, 51], crown: [77, 34, 41, 12] },
+  bruno: { eyes: [49, 50, 73, 43], crown: [61, 30, 49, -11], neck: [62, 91, 55, -9] },
+  zorro: { eyes: [64, 43, 91, 36], crown: [69, 28, 48, -12] },
+
+  cosmo: { eyes: [65, 46, 92, 39], crown: [64, 28, 58, -14], neck: [70, 83, 35, -9] },
+  pixel: { eyes: [56, 42, 82, 33], crown: [62, 23, 56, -16], neck: [65, 75, 37, -10] },
+  zuri: { eyes: [69, 59, 91, 58], crown: [74, 42, 49, -5], neck: [77, 95, 31, -2] },
+  conejo: { eyes: [48, 39, 76, 31], neck: [60, 69, 53, -11] },
+  panda: { eyes: [58, 54, 82, 45], crown: [63, 32, 54, -13], neck: [62, 93, 58, -8] },
+  rana: { eyes: [36, 42, 78, 32], crown: [53, 25, 37, -12], neck: [51, 85, 41, -11] },
+  buho: { eyes: [58, 42, 87, 36], crown: [71, 21, 44, -12] },
+  tigre: { crown: [68, 24, 54, -10], neck: [71, 79, 42, -10] },
+  perro: { eyes: [65, 48, 89, 43], crown: [65, 33, 50, -10] },
+  pinguino: { neck: [60, 88, 47, -7] },
+  mapache: { eyes: [70, 36, 96, 35], crown: [71, 22, 48, -5], neck: [74, 70, 40, -4] },
+  koala: { eyes: [48, 37, 77, 33], crown: [62, 24, 47, -8], neck: [65, 76, 38, -8] },
+  leon: { eyes: [60, 51, 81, 43], crown: [62, 35, 49, -15] },
+  tortuga: { crown: [74, 29, 46, -20], neck: [75, 78, 35, -14] },
+  dragon: { eyes: [75, 43, 91, 37], neck: [79, 80, 39, -10] },
+  unicornio: { neck: [65, 75, 33, -12] },
+  hada: { eyes: [68, 27, 83, 23], crown: [66, 15, 47, -10], neck: [71, 55, 29, -8] },
+  sirena: { eyes: [58, 25, 73, 19], crown: [58, 13, 47, -15], neck: [65, 53, 29, -11] },
+  fenix: { eyes: [64, 44, 78, 43], neck: [68, 72, 30, -7] },
+  mago: { eyes: [69, 41, 88, 35], neck: [76, 72, 30, -8] },
+  vampiro: { eyes: [55, 34, 73, 28], crown: [56, 20, 55, -14], neck: [68, 66, 35, -14] },
+  alien: { eyes: [50, 50, 76, 41], crown: [58, 36, 41, -12], neck: [60, 79, 37, -12] },
+  astronauta: { eyes: [62, 34, 79, 31] },
+  pirata: { eyes: [55, 36, 74, 34], neck: [64, 69, 31, -4] },
+  chef: { eyes: [62, 53, 80, 48], neck: [69, 89, 34, -10] },
+  disco: { eyes: [46, 53, 63, 45], crown: [48, 34, 51, -19] },
+  ninja: { eyes: [71, 34, 91, 38], crown: [64, 19, 56, 8], neck: [68, 69, 34, 8] },
+  exploradora: { eyes: [50, 33, 67, 29] },
+  inventor: { eyes: [61, 45, 80, 44], crown: [62, 30, 54, -5], neck: [71, 77, 33, -5] },
+  superheroina: { eyes: [56, 45, 72, 41], crown: [59, 28, 50, -11], neck: [63, 76, 33, -8] },
+  astronomo: { crown: [62, 12, 54, -6], neck: [69, 57, 37, -6] },
+  jardinera: { eyes: [54, 20, 71, 16], crown: [55, 10, 51, -9], neck: [64, 54, 31, -9] },
+  ciervo: { eyes: [64, 40, 84, 33], crown: [72, 22, 40, -13] },
+  tiburon: { crown: [59, 19, 55, -14], neck: [56, 74, 55, -14] },
+  erizo: { eyes: [65, 60, 92, 49], crown: [71, 40, 48, -16], neck: [74, 89, 34, -14] },
+  ajolote: { eyes: [47, 62, 78, 53], crown: [62, 43, 47, -10], neck: [65, 87, 47, -11] },
+  polilla: { eyes: [69, 35, 85, 27], crown: [68, 19, 41, -13], neck: [76, 57, 30, -10] },
+  golem: { eyes: [54, 32, 81, 24] },
+  seta: { eyes: [63, 53, 81, 46], neck: [67, 80, 36, -13] },
+  nube: { eyes: [43, 41, 63, 43], crown: [52, 28, 48, 5] },
 };
 
+const FRAME_CENTERS = {
+  glasses: [64, 60.5, 27],
+  'round-glasses': [64, 60, 26],
+  sunglasses: [64, 60, 26],
+  'safety-goggles': [64, 60, 26],
+  'square-glasses': [64, 60, 27],
+  'heart-glasses': [64, 60, 28],
+  'star-glasses': [64, 60, 26],
+  aviators: [64, 60, 27],
+};
+
+function portraitEyewear(eyes) {
+  const [leftX, leftY, rightX, rightY] = eyes;
+  const dx = rightX - leftX;
+  const dy = rightY - leftY;
+  const span = Math.hypot(dx, dy);
+  const targetX = (leftX + rightX) / 2;
+  const targetY = (leftY + rightY) / 2;
+  const rotation = Math.atan2(dy, dx) * 180 / Math.PI;
+  const scaleY = Math.max(.48, Math.min(.93, span / 30));
+  return Object.fromEntries(Object.entries(FRAME_CENTERS).map(([id, [x, y, separation]]) => [
+    id, { anchor: { x, y }, targetX, targetY, scaleX: span / separation, scaleY, rotation },
+  ]));
+}
+
 export const AVATAR_CHARACTER_ACCESSORY_FIT = Object.freeze(Object.fromEntries(
-  Object.entries(PORTRAIT_LANDMARKS).map(([id, { eyes, crown, neck, beard }]) => {
-    const fit = {};
-    if (eyes) {
-      const [leftX, leftY, rightX, rightY] = eyes;
-      const dx = rightX - leftX;
-      const dy = rightY - leftY;
-      const span = Math.hypot(dx, dy);
-      fit.eyewear = {
-        targetX: (leftX + rightX) / 2, targetY: (leftY + rightY) / 2,
-        scaleX: span / 25, scaleY: Math.max(.67, Math.min(1, span / 24)),
-        rotation: Math.atan2(dy, dx) * 180 / Math.PI,
-      };
-    }
+  Object.entries(PORTRAIT_LANDMARKS).map(([id, { eyes, crown, neck, beard, inFrontOfCollar }]) => {
+    const fit = eyes ? portraitEyewear(eyes) : {};
     if (crown) {
       const [targetX, targetY, width, rotation] = crown;
       fit.headwear = { targetX, targetY, width, rotation };
     }
     if (neck) {
-      const [targetX, targetY] = neck;
-      fit.scarf = { targetX, targetY, scaleX: id === 'bruno' ? 1.28 : .86, scaleY: .8 };
+      const [targetX, targetY, width, rotation] = neck;
+      fit.neckwear = { targetX, targetY, scaleX: width / 44, scaleY: Math.min(.9, width / 50), rotation, inFrontOfCollar };
+      fit.necklace = { ...fit.neckwear, targetY: targetY + 4 };
     }
     if (beard) {
       const [targetX, targetY, scaleX, scaleY, rotation] = beard;
@@ -484,9 +541,7 @@ export function canEditAppearance(characterId) {
 export function canUseAccessory(item, avatar) {
   if (!isAccessoryCompatible(item.id, avatar.character)) return false;
   if (avatar.style === 'custom') return true;
-  if (avatar.character === 'lucas' && item.slot === 'eyewear') return false;
   const fit = AVATAR_CHARACTER_ACCESSORY_FIT[avatar.character];
-  if (item.id === 'beard-full') return Boolean(fit?.[item.id]);
   return Boolean(fit?.[item.id] || fit?.[item.slot]);
 }
 

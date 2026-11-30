@@ -255,7 +255,7 @@ describe('Avatares personalizados', () => {
   });
 
   test('cada personaje del selector ofrece piezas que se dibujan y se pueden guardar', async () => {
-    const { AVATAR_PICKER_PRESETS, AVATAR_ACCESSORY_CATALOG, AVATAR_OPTIONS, canUseAccessory, avatarMarkup, normalizeAvatar, accessoryConflicts } = await loadAvatarModules();
+    const { AVATAR_CATALOG, AVATAR_PICKER_PRESETS, AVATAR_ACCESSORY_CATALOG, AVATAR_OPTIONS, canUseAccessory, avatarMarkup, normalizeAvatar, accessoryConflicts } = await loadAvatarModules();
     const schema = require('../server/validators/schemas').avatar;
     const fittedHeadwear = ['cap', 'beanie', 'hat'];
     const assertCrownFit = (markup, accessory, name) => {
@@ -265,15 +265,38 @@ describe('Avatares personalizados', () => {
       assert.equal(band, clip);
     };
     assert.equal(AVATAR_PICKER_PRESETS.length, 20);
-    for (const { id, avatar } of AVATAR_PICKER_PRESETS) {
-      const available = AVATAR_ACCESSORY_CATALOG.filter((item) => canUseAccessory(item, avatar));
-      assert.ok(available.length, `${id} ofrece accesorios`);
+    const selectable = new Set(AVATAR_PICKER_PRESETS.map(({ id }) => id));
+    for (const { id, avatar } of AVATAR_CATALOG) {
+      const portrait = { ...avatar, character: id };
+      const available = AVATAR_ACCESSORY_CATALOG.filter((item) => canUseAccessory(item, portrait));
+      if (selectable.has(id)) assert.ok(available.length, `${id} ofrece accesorios`);
       for (const { id: accessory } of available) {
-        const draft = normalizeAvatar({ ...avatar, accessories: [accessory] });
+        const draft = normalizeAvatar({ ...portrait, accessories: [accessory] });
         assert.ok(schema.safeParse(draft).success, `${id} puede guardar ${accessory}`);
         const markup = String(avatarMarkup(draft));
         assert.match(markup, new RegExp(`data-accessory="${accessory}"`));
-        if (fittedHeadwear.includes(accessory)) assertCrownFit(markup, accessory, id);
+        assert.doesNotMatch(markup, /NaN|Infinity/);
+        if (fittedHeadwear.includes(accessory)) {
+          assertCrownFit(markup, accessory, id);
+          assert.match(markup, /H33V4[23]H95V/, `${id} conserva los lados del retrato`);
+        }
+      }
+    }
+    for (const [character, pupils] of [
+      ['diego', [[58, 49], [75, 54]]],
+      ['kiwi', [[66, 44], [93, 51]]],
+    ]) {
+      for (const [id, lensY, separation] of [['glasses', 60.5, 27], ['round-glasses', 60, 26]]) {
+        const markup = String(avatarMarkup({ ...DEFAULT, character, accessories: [id, 'beanie'] }));
+        const transform = markup.match(new RegExp(`data-accessory="${id}"[^>]+transform="([^"]+)"`))[1];
+        const [x, y, degrees, sx, sy, ax, ay] = transform.match(/-?\d+(?:\.\d+)?/g).map(Number);
+        const angle = degrees * Math.PI / 180;
+        for (const [index, [px, py]] of pupils.entries()) {
+          const dx = (64 + (index - .5) * separation + ax) * sx;
+          const dy = (lensY + ay) * sy;
+          assert.ok(Math.hypot(x + dx * Math.cos(angle) - dy * Math.sin(angle) - px,
+            y + dx * Math.sin(angle) + dy * Math.cos(angle) - py) < .1, `${character}: ${id} centradas sobre las pupilas`);
+        }
       }
     }
     for (const [hairStyle] of AVATAR_OPTIONS.hairStyle) {
