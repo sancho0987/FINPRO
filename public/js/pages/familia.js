@@ -14,11 +14,11 @@ let invitation = null;
 let filterScope;
 let dashboardFilters = {};
 
-export async function render({ root, isCurrent }) {
+export async function render({ root, isCurrent, signal }) {
   const canManage = canManageHousehold();
   const [overview, summary] = await Promise.allSettled([
-    app.sharedHouseholds ? api.get('/api/household') : null,
-    !app.sharedHouseholds || app.householdId ? api.get('/api/reports/family', app.period) : null,
+    app.sharedHouseholds ? api.get('/api/household', undefined, { signal }) : null,
+    !app.sharedHouseholds || app.householdId ? api.get('/api/reports/family', app.period, { signal }) : null,
   ]);
   if (!isCurrent()) return;
   const home = overview.value;

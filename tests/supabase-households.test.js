@@ -154,37 +154,43 @@ test('shared totals exclude the viewer’s private rows and people without a hom
     req.householdId = req.get('X-No-Household') ? null : 'home';
     req.membershipRole = req.householdId ? 'member' : null;
     req.user = { id: 'account', email: 'test@example.test' };
-    req.supabase = { from(table) {
-      let rows = records[table] || [];
-      let selected;
-      return {
-        select(fields) { selected = fields; return this; },
-        eq(key, value) { rows = rows.filter((row) => row[key] === value); return this; },
-        is(key, value) { return this.eq(key, value); },
-        or() { return this; },
-        in(key, values) { rows = rows.filter((row) => values.includes(row[key])); return this; },
-        gte(key, value) { rows = rows.filter((row) => row[key] >= value); return this; },
-        lte(key, value) { rows = rows.filter((row) => row[key] <= value); return this; },
-        order() { return this; },
-        range() { return this; },
-        limit() { return this; },
-        insert(data) {
-          inserted = data;
-          const row = { ...data, id: 'legacy-insert', type: 'gasto', date: data.occurred_on };
-          records.transactions.push(row);
-          rows = [row];
-          return this;
-        },
-        async single() { return { data: rows[0] }; },
-        async maybeSingle() { return { data: rows[0] || null }; },
-        then(resolve) {
-          if (table === 'transactions' && selected === 'id,personal_category' && req.get('X-Legacy-Schema')) {
-            return resolve({ error: { code: '42703' } });
-          }
-          resolve({ data: rows, count: rows.length });
-        },
-      };
-    } };
+    req.supabase = {
+      rpc: async (name) => {
+        assert.equal(name, 'get_transactions_page');
+        return { error: { code: 'PGRST202', message: 'get_transactions_page is missing from the schema cache' } };
+      },
+      from(table) {
+        let rows = records[table] || [];
+        let selected;
+        return {
+          select(fields) { selected = fields; return this; },
+          eq(key, value) { rows = rows.filter((row) => row[key] === value); return this; },
+          is(key, value) { return this.eq(key, value); },
+          or() { return this; },
+          in(key, values) { rows = rows.filter((row) => values.includes(row[key])); return this; },
+          gte(key, value) { rows = rows.filter((row) => row[key] >= value); return this; },
+          lte(key, value) { rows = rows.filter((row) => row[key] <= value); return this; },
+          order() { return this; },
+          range() { return this; },
+          limit() { return this; },
+          insert(data) {
+            inserted = data;
+            const row = { ...data, id: 'legacy-insert', type: 'gasto', date: data.occurred_on };
+            records.transactions.push(row);
+            rows = [row];
+            return this;
+          },
+          async single() { return { data: rows[0] }; },
+          async maybeSingle() { return { data: rows[0] || null }; },
+          then(resolve) {
+            if (table === 'transactions' && selected === 'id,personal_category' && req.get('X-Legacy-Schema')) {
+              return resolve({ error: { code: '42703' } });
+            }
+            resolve({ data: rows, count: rows.length });
+          },
+        };
+      },
+    };
     next();
   });
   makeRouterHandlers(app);

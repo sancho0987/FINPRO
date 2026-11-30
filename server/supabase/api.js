@@ -38,7 +38,23 @@ async function settingsRow(req) {
   return row;
 }
 
-const settingsDto = (r) => ({ householdName: r.name, currency: r.currency, cutoffDay: r.cutoff_day, alertPct: r.alert_pct, antLimit: fromCents(r.ant_limit_cents) });
+const settingsDto = (r) => ({
+  householdName: r.name,
+  currency: r.currency,
+  cutoffDay: r.cutoff_day,
+  alertPct: r.alert_pct,
+  antLimit: fromCents(r.ant_limit_cents),
+  monthlyBudget: fromCents(Number(r.monthly_budget_cents) || 0),
+});
+
+function budgetTotals(cfg, categoryBudgetCents) {
+  const monthlyBudgetCents = Number(cfg.monthly_budget_cents) || 0;
+  return {
+    monthlyBudgetCents,
+    categoryBudgetCents,
+    budgetTotalCents: monthlyBudgetCents > 0 ? monthlyBudgetCents : categoryBudgetCents,
+  };
+}
 
 function currentPeriod(cutoffDay, date = todayStr()) {
   const [year, month, day] = date.split('-').map(Number);
@@ -107,6 +123,27 @@ async function relatedRows(req, table, columns, ids) {
   return rows;
 }
 
+function sortTransactions(rows, sort, dir) {
+  const sign = dir === 'asc' ? 1 : -1;
+  return rows.sort((a, b) => {
+    const av = sort === 'amount' ? transactionCents(a) : sort === 'description' ? a.description.toLocaleLowerCase() : a.date;
+    const bv = sort === 'amount' ? transactionCents(b) : sort === 'description' ? b.description.toLocaleLowerCase() : b.date;
+    return (av < bv ? -1 : av > bv ? 1 : 0) * sign || String(b.id).localeCompare(String(a.id));
+  });
+}
+
+function isMissingTransactionPageRpc(error) {
+  return (error?.code === 'PGRST202' || error?.code === '42883')
+    && /get_transactions_page/i.test(error?.message || '');
+}
+
+function isMissingMonthlyBudgetColumn(error) {
+  // PostgREST can report a missing database column directly from PostgreSQL
+  // (42703) or from its schema cache (PGRST204), depending on the operation.
+  return (error?.code === '42703' || error?.code === 'PGRST204')
+    && /monthly_budget_cents/i.test(error?.message || '');
+}
+
 async function decorateTransactions(req, rows, antLimit) {
   const categoryIds = [...new Set(rows.map((r) => r.category_id).filter(Boolean))];
   const memberIds = [...new Set(rows.map((r) => r.family_member_id).filter(Boolean))];
@@ -151,24 +188,66 @@ async function exportHouseholdReport(req, res) {
   return sendReport(res, report, query.format);
 }
 
-function sortTransactions(rows, sort, dir) {
-  const sign = dir === 'asc' ? 1 : -1;
-  return rows.sort((a, b) => {
-    const av = sort === 'amount' ? transactionCents(a) : sort === 'description' ? a.description.toLocaleLowerCase() : a.date;
-    const bv = sort === 'amount' ? transactionCents(b) : sort === 'description' ? b.description.toLocaleLowerCase() : b.date;
-    return (av < bv ? -1 : av > bv ? 1 : 0) * sign || String(b.id).localeCompare(String(a.id));
-  });
+async function fallbackPageTransactions(req, cfg, filters, page, limit) {
+  const rows = await readTransactions(req, filters);
+  const totals = rows.reduce((acc, row) => {
+    acc[row.type] += row.amount_cents;
+    return acc;
+  }, { gasto: 0, ingreso: 0 });
+  const ordered = sortTransactions(rows, filters.sort, filters.dir);
+  const items = await decorateTransactions(req, ordered.slice((page - 1) * limit, page * limit), cfg.ant_limit_cents);
+  return {
+    items,
+    total: rows.length,
+    page,
+    limit,
+    pages: Math.max(1, Math.ceil(rows.length / limit)),
+    totals: { income: fromCents(totals.ingreso), expense: fromCents(totals.gasto) },
+  };
 }
 
 async function pageTransactions(req, filters = {}) {
   const cfg = await settingsRow(req);
-  const rows = await readTransactions(req, filters);
-  const totals = rows.reduce((a, r) => { a[r.type] += r.amount_cents; return a; }, { gasto: 0, ingreso: 0 });
   const page = Number(filters.page) || 1;
   const limit = Number(filters.limit) || 20;
-  const ordered = sortTransactions(rows, filters.sort, filters.dir);
-  const items = await decorateTransactions(req, ordered.slice((page - 1) * limit, page * limit), cfg.ant_limit_cents);
-  return { items, total: rows.length, page, limit, pages: Math.max(1, Math.ceil(rows.length / limit)), totals: { income: fromCents(totals.ingreso), expense: fromCents(totals.gasto) } };
+  // The RPC is scoped to shared movements. Personal reads are scoped to the viewer.
+  if (filters.visibility === 'personal' || !req.householdId) {
+    return fallbackPageTransactions(req, cfg, filters, page, limit);
+  }
+  const memberId = filters.memberId || null;
+  const rpcResult = await req.supabase.rpc('get_transactions_page', {
+    p_household_id: req.householdId,
+    p_from: filters.from || null,
+    p_to: filters.to || null,
+    p_type: filters.type || null,
+    p_category_id: filters.categoryId || null,
+    p_member_id: memberId === 'none' ? null : memberId,
+    p_unassigned: memberId === 'none',
+    p_query: filters.q?.trim() || null,
+    p_min_amount_cents: filters.minAmount === undefined ? null : toCents(filters.minAmount),
+    p_max_amount_cents: filters.maxAmount === undefined ? null : toCents(filters.maxAmount),
+    p_sort: filters.sort || 'date',
+    p_desc: filters.dir !== 'asc',
+    p_limit: limit,
+    p_offset: (page - 1) * limit,
+  });
+  // Durante un despliegue escalonado el backend puede actualizarse antes que la
+  // migración de la RPC. No bloqueamos toda la aplicación: conservamos el mismo
+  // contrato y ejecutamos la implementación compatible hasta que se publique.
+  if (isMissingTransactionPageRpc(rpcResult.error)) {
+    return fallbackPageTransactions(req, cfg, filters, page, limit);
+  }
+  const result = check(rpcResult, 'No se pudieron cargar los movimientos.');
+  const total = Number(result?.total) || 0;
+  const items = await decorateTransactions(req, result?.items || [], cfg.ant_limit_cents);
+  return {
+    items,
+    total,
+    page,
+    limit,
+    pages: Math.max(1, Math.ceil(total / limit)),
+    totals: { income: fromCents(result?.income_cents), expense: fromCents(result?.expense_cents) },
+  };
 }
 
 async function oneTransaction(req, id) {
@@ -267,7 +346,8 @@ async function summary(req, period) {
       if (c?.isAnt || (cfg.ant_limit_cents > 0 && t.amount_cents < cfg.ant_limit_cents)) { antCents += t.amount_cents; antCount++; }
     }
   }
-  const budgetTotal = [...catMap.values()].reduce((s, c) => s + c.budgetCents, 0);
+  const categoryBudgetTotal = [...catMap.values()].reduce((s, c) => s + c.budgetCents, 0);
+  const { monthlyBudgetCents, budgetTotalCents } = budgetTotals(cfg, categoryBudgetTotal);
   const byCategory = [...catMap.values()].map((c) => ({ id: c.id, name: c.name, emoji: c.emoji, color: c.color, isAnt: c.isAnt,
     budget: fromCents(c.budgetCents), spent: fromCents(c.spent), income: fromCents(c.income), count: c.count }));
   const byMember = [...memMap.values()].map((m) => ({ ...m, spent: fromCents(m.spent) }));
@@ -277,8 +357,8 @@ async function summary(req, period) {
   for (const t of rows) if (t.type === 'gasto' && t.date >= start && t.date <= end) dailyMap.set(t.date, (dailyMap.get(t.date) || 0) + t.amount_cents);
   const daily = Array.from({ length: 14 }, (_, i) => { const date = addDays(start, i); return { date, amount: fromCents(dailyMap.get(date) || 0) }; });
   return {
-    period: { from: p.from, to: p.to, year: p.year, month: p.month }, budgetTotal: fromCents(budgetTotal), spent: fromCents(spent), income: fromCents(income),
-    balance: fromCents(income - spent), available: budgetTotal ? fromCents(budgetTotal - spent) : null, pct: budgetTotal ? Math.round(spent / budgetTotal * 100) : null,
+    period: { from: p.from, to: p.to, year: p.year, month: p.month }, budgetTotal: fromCents(budgetTotalCents), monthlyBudget: fromCents(monthlyBudgetCents), categoryBudgetTotal: fromCents(categoryBudgetTotal), spent: fromCents(spent), income: fromCents(income),
+    balance: fromCents(income - spent), available: budgetTotalCents ? fromCents(budgetTotalCents - spent) : null, pct: budgetTotalCents ? Math.round(spent / budgetTotalCents * 100) : null,
     txCount: rows.length, antTotal: fromCents(antCents), antCount, byCategory, byMember,
     unassigned: { spent: fromCents(unassignedCents), count: unassignedCount }, daily,
   };
@@ -350,7 +430,19 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
   router.get('/settings', async (req, res) => res.json({ settings: settingsDto(await settingsRow(req)) }));
   router.put('/settings', validate('body', S.settings), async (req, res) => {
     const s = req.valid.body;
-    const updated = await req.supabase.from('households').update({ name: s.householdName, currency: s.currency, cutoff_day: s.cutoffDay, alert_pct: s.alertPct, ant_limit_cents: toCents(s.antLimit) }).eq('id', req.householdId).select('*').single();
+    const changes = { name: s.householdName, currency: s.currency, cutoff_day: s.cutoffDay, alert_pct: s.alertPct, ant_limit_cents: toCents(s.antLimit) };
+    if (s.monthlyBudget !== undefined) changes.monthly_budget_cents = toCents(s.monthlyBudget);
+    let updated = await req.supabase.from('households').update(changes).eq('id', req.householdId).select('*').single();
+    if (isMissingMonthlyBudgetColumn(updated.error)) {
+      if (s.monthlyBudget > 0) {
+        throw new AppError(503, 'DATABASE_MIGRATION_REQUIRED', 'El presupuesto mensual global requiere aplicar la migración pendiente de la base de datos.');
+      }
+      // Clientes actuales envían 0 incluso si el proyecto aún no tiene la
+      // columna aditiva. Permitimos guardar el resto de configuración sin
+      // ocultar el requisito para presupuestos globales distintos de cero.
+      delete changes.monthly_budget_cents;
+      updated = await req.supabase.from('households').update(changes).eq('id', req.householdId).select('*').single();
+    }
     res.json({ settings: settingsDto(check(updated, 'No se pudo actualizar la configuración.')) });
   });
 
@@ -384,7 +476,7 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     let target = null;
     if (used) {
       target = req.query.reassignTo;
-      if (!target || target === id) throw conflict(`Esta categoría tiene ${used} movimiento(s). Elige otra categoría a la cual moverlos.`);
+      if (!target || target === id) throw new AppError(409, 'CATEGORY_IN_USE', `Esta categoría tiene ${used} movimiento(s). Elige otra categoría a la cual moverlos.`);
       const found = check(await req.supabase.from('categories').select('id').eq('household_id', req.householdId).eq('id', target).maybeSingle());
       if (!found) throw badRequest('La categoría de destino no existe.');
       for (const table of ['incomes', 'expenses']) check(await req.supabase.from(table).update({ category_id: target }).eq('household_id', req.householdId).eq('category_id', id));
@@ -548,11 +640,9 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
       && (!q.role || (q.role === 'admin' ? ['owner','admin'].includes(m.role) : m.role === 'member'))
       && (!q.status || (q.status === 'active' ? m.is_active : !m.is_active)));
     const pageItems = filtered.slice((q.page - 1) * q.limit, q.page * q.limit);
+    const mem = pageItems.length ? await req.supabase.from('family_members').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId) : { count: 0 };
     const items = await Promise.all(pageItems.map(async (m) => {
-      const [tx, mem] = await Promise.all([
-        req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId).eq('created_by', m.user_id),
-        req.supabase.from('family_members').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId),
-      ]);
+      const tx = await req.supabase.from('transactions').select('id', { count: 'exact', head: true }).eq('household_id', req.householdId).eq('created_by', m.user_id);
       return { id: m.user_id, name: m.profiles?.full_name || '', email: m.profiles?.email || '', avatar: m.profiles?.avatar || {}, role: m.role === 'member' ? 'user' : 'admin', isOwner: m.role === 'owner', isActive: m.is_active, createdAt: m.joined_at, txCount: tx.count || 0, memberCount: mem.count || 0 };
     }));
     res.json({ items, total: filtered.length, page: q.page, limit: q.limit, pages: Math.max(1, Math.ceil(filtered.length / q.limit)), canManageAdmins: req.membershipRole === 'owner' });
@@ -588,4 +678,4 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
   });
 }
 
-module.exports = { makeRouterHandlers, updateSupabaseTransaction, manageHouseholdMember };
+module.exports = { makeRouterHandlers, updateSupabaseTransaction, manageHouseholdMember, settingsDto, budgetTotals, pageTransactions };

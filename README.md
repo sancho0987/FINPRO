@@ -23,16 +23,21 @@ El esquema Supabase contiene `profiles`, `households`, `household_members`, `fam
 
 Las migraciones `001`–`008` documentan el esquema inicial y sus cambios. En un proyecto existente, compara primero el esquema real con las consultas de solo lectura `supabase/verification/preflight.sql`, `supabase/verification/preflight_006_008.sql` y `supabase/verification/preflight_shared_households.sql`. No vuelvas a ejecutar migraciones ya registradas ni uses `supabase db push` hasta reconciliar el historial.
 
+### Paginación de movimientos en Supabase
+
+La migración [202611260002_transaction_page_rpc.sql](supabase/migrations/202611260002_transaction_page_rpc.sql) aplica en PostgreSQL los filtros, el orden, la paginación y los totales del listado compartido. Conserva las políticas RLS. Comprueba su estado con [preflight_202611260002.sql](supabase/verification/preflight_202611260002.sql).
+
 ### Hogares compartidos en Supabase
 
 Prueba los cambios con una instancia local de Supabase o un proyecto de ensayo. En una base existente, confirma que estén aplicadas las migraciones `202611240001` a `202611240008` y `202611260001_family_avatars.sql`. Comprueba que `household_members` conserve `UNIQUE (user_id)`, que la vista `transactions` use `security_invoker` y que las políticas y funciones coincidan con las migraciones del repositorio. Si ya existe `household_invitations` o se aplicó parte de la 009 aplazada, reconcilia esa variante antes de continuar.
 
-Aplica manualmente, en este orden, los dos archivos de `supabase/migrations/`. El arranque de FINPRO no ejecuta estas migraciones.
+Aplica manualmente, en este orden, las migraciones pendientes de `supabase/migrations/`. El arranque de FINPRO no ejecuta estas migraciones.
 
 1. [202611270001_shared_households.sql](supabase/migrations/202611270001_shared_households.sql) cambia el alta para que las cuentas nuevas elijan su hogar y agrega códigos, solicitudes y recuperación de hogares anteriores. Conserva una membresía por cuenta.
 2. [202611270002_personal_movements.sql](supabase/migrations/202611270002_personal_movements.sql) actualiza la vista, la edición atómica y las políticas RLS para separar los movimientos personales de los compartidos. Los movimientos existentes siguen asociados a sus hogares y su autor visible se completa con el nombre del perfil asociado.
+3. [202611270003_add_monthly_budget.sql](supabase/migrations/202611270003_add_monthly_budget.sql) agrega el presupuesto mensual global y lo restablece a cero al borrar los datos del hogar. Verifica la columna y la función de restablecimiento con [preflight_202611270003.sql](supabase/verification/preflight_202611270003.sql).
 
-El archivo histórico en `supabase/deferred/` queda reemplazado por estas dos migraciones. La 009 aplazada permitía varios hogares por cuenta y concedía acceso al canjear un código, sin revisión del administrador.
+El archivo histórico en `supabase/deferred/` queda reemplazado por las migraciones de hogares compartidos y movimientos personales. La 009 aplazada permitía varios hogares por cuenta y concedía acceso al canjear un código, sin revisión del administrador.
 
 El aviso de Familia corresponde al error `PGRST202` de PostgREST al buscar `public.household_overview()`. Ejecuta la consulta de verificación en el proyecto de ensayo al que apunta `SUPABASE_URL`. Si `household_rpc_installed` devuelve `false` y `invitation_table_exists` también, revisa los prerrequisitos y aplica la primera migración pendiente. Si existe la tabla pero falta la función, compara las firmas y el historial antes de aplicar SQL. Si la función existe, comprueba `authenticated_can_execute_overview` y que `public` esté expuesto en la Data API. Si esos valores coinciden y persiste el error, puedes solicitar manualmente la actualización de la caché en ese proyecto con `NOTIFY pgrst, 'reload schema';`. Ambas migraciones ya envían ese aviso al confirmar la transacción.
 
@@ -126,7 +131,7 @@ Para verificar también la aplicación con Supabase Auth y el navegador, inicia 
 - **Familia:** en modo Supabase, hogar, integrantes con cuenta, invitaciones, solicitudes y administración de roles. Los perfiles de asignación de gastos conservan sus avatares, porcentajes y gráfico. Al eliminar un perfil de asignación, sus movimientos se conservan «sin asignar». Retirar una cuenta conserva la autoría de sus movimientos históricos.
 - **Avatares:** selector de 20 retratos ilustrados con vista previa y accesorios ajustados a cada personaje. Los personajes humanos ofrecen una ilustración editable para personalizar rostro, cabello, expresión y ropa. Cada avatar se guarda por separado en `profiles.avatar` o `family_members.avatar`; las políticas RLS existentes siguen delimitando el perfil propio y el hogar. Antes de desplegar esta versión con Supabase, revisa y aplica manualmente `supabase/migrations/202611260001_family_avatars.sql`; no se ejecuta automáticamente. En SQLite local la migración `server/db/migrations/002_member_avatars.sql` se aplica al iniciar.
 - **Reportes:** evolución 6/12 meses, top categorías, tabla presupuesto vs. gasto con estado.
-- **Configuración:** nombre del hogar, moneda, **día de corte** (mes financiero), umbral de alerta, límite de gasto hormiga, presupuestos y categorías (CRUD con reasignación), exportar CSV/JSON, borrar todos los datos (pide contraseña).
+- **Configuración:** nombre del hogar, moneda, **día de corte** (mes financiero), presupuesto mensual global, umbral de alerta, límite de gasto hormiga, presupuestos y categorías (CRUD con reasignación), exportar CSV/JSON, borrar todos los datos (pide contraseña). El presupuesto mensual global es opcional: si queda en 0, el resumen conserva como límite la suma de las categorías.
 - **Administración (rol admin):** lista/búsqueda de usuarios, cambiar rol, activar/desactivar, enviar enlace de recuperación, eliminar. El admin **no** puede ver los movimientos de otros usuarios. Protecciones: no auto-degradarse y siempre debe quedar un admin activo.
 - **Interfaz:** tema claro/oscuro, responsive (barra inferior en móvil, riel en tablet), validación en vivo, toasts, diálogos accesibles.
 

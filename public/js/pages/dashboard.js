@@ -18,11 +18,11 @@ function countUp(el, to, duration = 700) {
   requestAnimationFrame(step);
 }
 
-export async function render({ root, isCurrent }) {
+export async function render({ root, isCurrent, signal }) {
   const cfg = app.settings;
   const [s, recent] = await Promise.all([
-    api.get('/api/reports/summary', { year: app.period.year, month: app.period.month, today: todayStr() }),
-    api.get('/api/transactions', { from: periodFrom(app), to: periodTo(app), limit: 8 }),
+    api.get('/api/reports/summary', { year: app.period.year, month: app.period.month, today: todayStr() }, { signal }),
+    api.get('/api/transactions', { from: periodFrom(app), to: periodTo(app), limit: 8 }, { signal }),
   ]);
   if (!isCurrent()) return;
   // los límites del período vienen del servidor
@@ -56,7 +56,7 @@ export async function render({ root, isCurrent }) {
       <div class="hero-top">
         <div><div class="label">${!hasBudget ? 'Sin presupuesto configurado' : over ? 'Excedido sobre el presupuesto' : 'Disponible del presupuesto'}</div>
           <div class="figure ${over ? 'bad' : ''}" id="figure" aria-live="off">${hasBudget ? money(Math.abs(s.available)) : money(0)}</div>
-          <div class="caption">${hasBudget ? html`${spentPct}% usado de <span class="mono">${money(s.budgetTotal)}</span> presupuestados` : html`Aún no defines presupuesto. <a href="#/config">Configúralo aquí</a>`}</div></div>
+          <div class="caption">${hasBudget ? html`${spentPct}% usado de <span class="mono">${money(s.budgetTotal)}</span> presupuestados${s.monthlyBudget > 0 ? ' este mes' : ' por categorías'}` : html`Aún no defines presupuesto. <a href="#/config">Configúralo aquí</a>.`}</div></div>
         <dl class="mini-stats">
           <div><dt>Gastado</dt><dd class="neg">${money(s.spent)}</dd></div>
           <div><dt>Ingresos</dt><dd class="pos">${money(s.income)}</dd></div>

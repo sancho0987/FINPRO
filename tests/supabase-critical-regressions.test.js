@@ -1,0 +1,227 @@
+'use strict';
+process.env.NODE_ENV = 'test';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { readFileSync } = require('node:fs');
+const express = require('express');
+const request = require('supertest');
+const config = require('../server/config');
+const { register } = require('../server/supabase/auth');
+const { makeRouterHandlers, budgetTotals, pageTransactions, settingsDto } = require('../server/supabase/api');
+
+test('Supabase respeta el cierre de registro antes de llamar al proveedor de identidad', async (t) => {
+  const originalAllowRegistration = config.allowRegistration;
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    config.allowRegistration = originalAllowRegistration;
+    globalThis.fetch = originalFetch;
+  });
+  config.allowRegistration = false;
+  globalThis.fetch = async () => { throw new Error('No debe llamar a Supabase si el registro está cerrado.'); };
+
+  await assert.rejects(
+    register({ valid: { body: { name: 'Ana', email: 'ana@example.com', password: 'Clave1234' } } }, {}),
+    (error) => error.status === 403 && error.code === 'FORBIDDEN'
+  );
+});
+
+test('Supabase guarda y expone el presupuesto mensual global sin cambiar el contrato de settings', async () => {
+  const app = express();
+  let changes;
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.householdId = 'household-1';
+    req.supabase = {
+      from: (table) => {
+        assert.equal(table, 'households');
+        return {
+          update: (values) => {
+            changes = values;
+            return {
+              eq: () => ({
+                select: () => ({
+                  single: async () => ({
+                    data: { id: 'household-1', ...values }, error: null,
+                  }),
+                }),
+              }),
+            };
+          },
+        };
+      },
+    };
+    next();
+  });
+  makeRouterHandlers(app);
+
+  const res = await request(app).put('/settings').send({
+    householdName: 'Casa', currency: 'COP', cutoffDay: 1, alertPct: 80, antLimit: 30000, monthlyBudget: 1250000,
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(changes.monthly_budget_cents, 125000000);
+  assert.equal(res.body.settings.monthlyBudget, 1250000);
+  assert.deepEqual(settingsDto({ name: 'Casa', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 3000000, monthly_budget_cents: 125000000 }), {
+    householdName: 'Casa', currency: 'COP', cutoffDay: 1, alertPct: 80, antLimit: 30000, monthlyBudget: 1250000,
+  });
+});
+
+test('Supabase permite guardar la configuración básica mientras falta la columna mensual', async () => {
+  const app = express();
+  const writes = [];
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.householdId = 'household-1';
+    req.supabase = {
+      from: () => ({
+        update: (values) => ({
+          eq: () => ({
+            select: () => ({
+              single: async () => {
+                writes.push(values);
+                return 'monthly_budget_cents' in values
+                  ? { data: null, error: { code: 'PGRST204', message: "Could not find the 'monthly_budget_cents' column of 'households' in the schema cache" } }
+                  : { data: { id: 'household-1', ...values }, error: null };
+              },
+            }),
+          }),
+        }),
+      }),
+    };
+    next();
+  });
+  makeRouterHandlers(app);
+
+  const res = await request(app).put('/settings').send({
+    householdName: 'Casa', currency: 'COP', cutoffDay: 1, alertPct: 80, antLimit: 30000, monthlyBudget: 0,
+  });
+
+  assert.equal(res.status, 200);
+  assert.equal(writes.length, 2);
+  assert.equal('monthly_budget_cents' in writes[1], false);
+  assert.equal(res.body.settings.monthlyBudget, 0);
+});
+
+test('Supabase informa claramente cuando se intenta guardar un presupuesto global sin su migración', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.householdId = 'household-1';
+    req.supabase = {
+      from: () => ({
+        update: () => ({
+          eq: () => ({
+            select: () => ({
+              single: async () => ({ data: null, error: { code: 'PGRST204', message: "Could not find the 'monthly_budget_cents' column of 'households' in the schema cache" } }),
+            }),
+          }),
+        }),
+      }),
+    };
+    next();
+  });
+  makeRouterHandlers(app);
+  app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: { code: err.code, message: err.message } }));
+
+  const res = await request(app).put('/settings').send({
+    householdName: 'Casa', currency: 'COP', cutoffDay: 1, alertPct: 80, antLimit: 30000, monthlyBudget: 1,
+  });
+
+  assert.equal(res.status, 503);
+  assert.equal(res.body.error.code, 'DATABASE_MIGRATION_REQUIRED');
+});
+
+test('Supabase usa el presupuesto global cuando existe y conserva el total por categorías como fallback', () => {
+  assert.deepEqual(budgetTotals({ monthly_budget_cents: 0 }, 80000000), {
+    monthlyBudgetCents: 0, categoryBudgetCents: 80000000, budgetTotalCents: 80000000,
+  });
+  assert.deepEqual(budgetTotals({ monthly_budget_cents: 125000000 }, 80000000), {
+    monthlyBudgetCents: 125000000, categoryBudgetCents: 80000000, budgetTotalCents: 125000000,
+  });
+});
+
+test('La lista Supabase delega filtros, orden, paginación y totales a la RPC de base de datos', async () => {
+  let rpcCall;
+  const settingsQuery = {
+    select: () => ({ eq: () => ({ single: async () => ({ data: {
+      name: 'Casa', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 0, monthly_budget_cents: 0,
+    }, error: null }) }) }),
+  };
+  const req = {
+    householdId: 'household-1',
+    supabase: {
+      from: (table) => {
+        assert.equal(table, 'households');
+        return settingsQuery;
+      },
+      rpc: async (...args) => {
+        rpcCall = args;
+        return { data: { items: [], total: 42, income_cents: 500000, expense_cents: 125000 }, error: null };
+      },
+    },
+  };
+
+  const page = await pageTransactions(req, {
+    from: '2026-01-01', to: '2026-01-31', type: 'gasto', categoryId: 'category-1', memberId: 'none',
+    q: 'mercado', minAmount: 10, maxAmount: 500, sort: 'amount', dir: 'asc', page: 3, limit: 15,
+  });
+
+  assert.equal(rpcCall[0], 'get_transactions_page');
+  assert.deepEqual(rpcCall[1], {
+    p_household_id: 'household-1', p_from: '2026-01-01', p_to: '2026-01-31', p_type: 'gasto', p_category_id: 'category-1',
+    p_member_id: null, p_unassigned: true, p_query: 'mercado', p_min_amount_cents: 1000, p_max_amount_cents: 50000,
+    p_sort: 'amount', p_desc: false, p_limit: 15, p_offset: 30,
+  });
+  assert.deepEqual(page, {
+    items: [], total: 42, page: 3, limit: 15, pages: 3, totals: { income: 5000, expense: 1250 },
+  });
+});
+
+test('La lista Supabase conserva la carga cuando la migración de la RPC aún no se ha publicado', async () => {
+  let transactionReads = 0;
+  const settingsQuery = {
+    select: () => ({ eq: () => ({ single: async () => ({ data: {
+      name: 'Casa', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 0, monthly_budget_cents: 0,
+    }, error: null }) }) }),
+  };
+  const transactionQuery = {
+    eq() { return this; }, order() { return this; }, range() { return this; },
+    then(resolve, reject) { return Promise.resolve({ data: [], error: null }).then(resolve, reject); },
+  };
+  const req = {
+    householdId: 'household-1',
+    supabase: {
+      rpc: async () => ({ error: { code: 'PGRST202', message: 'Could not find the function public.get_transactions_page in the schema cache' } }),
+      from: (table) => {
+        if (table === 'households') return settingsQuery;
+        if (table === 'transactions') { transactionReads++; return { select: () => transactionQuery }; }
+        throw new Error(`Consulta no esperada: ${table}`);
+      },
+    },
+  };
+
+  const page = await pageTransactions(req, { page: 1, limit: 20, sort: 'date', dir: 'desc' });
+
+  assert.equal(transactionReads, 1);
+  assert.deepEqual(page, {
+    items: [], total: 0, page: 1, limit: 20, pages: 1, totals: { income: 0, expense: 0 },
+  });
+});
+
+test('La migración mensual es aditiva y reinicia el presupuesto global al borrar datos', () => {
+  const sql = readFileSync('supabase/migrations/202611270003_add_monthly_budget.sql', 'utf8');
+  assert.match(sql, /add column if not exists monthly_budget_cents bigint not null default 0/i);
+  assert.match(sql, /monthly_budget_cents >= 0/i);
+  assert.match(sql, /monthly_budget_cents = 0/i);
+  assert.match(sql, /grant execute on function public\.wipe_own_household\(uuid, uuid\) to authenticated/i);
+});
+
+test('La migración de movimientos conserva RLS y limita los argumentos de paginación', () => {
+  const sql = readFileSync('supabase/migrations/202611260002_transaction_page_rpc.sql', 'utf8');
+  assert.match(sql, /from public\.transactions t/i);
+  assert.match(sql, /security invoker/i);
+  assert.doesNotMatch(sql, /security definer/i);
+  assert.match(sql, /limit least\(greatest\(coalesce\(p_limit, 20\), 1\), 100\)/i);
+  assert.match(sql, /grant execute on function public\.get_transactions_page/i);
+});

@@ -42,14 +42,14 @@ function openExport(params, label) {
   });
 }
 
-export async function render({ root, isCurrent }) {
+export async function render({ root, isCurrent, signal }) {
   const cfg = app.settings;
   const { year, month } = app.period;
   const householdId = app.householdId;
   const historyMonths = months;
   const [s, m] = await Promise.all([
-    api.get('/api/reports/summary', { year, month, today: todayStr() }),
-    api.get('/api/reports/monthly', { year, month, months: historyMonths }),
+    api.get('/api/reports/summary', { year, month, today: todayStr() }, { signal }),
+    api.get('/api/reports/monthly', { year, month, months: historyMonths }, { signal }),
   ]);
   if (!isCurrent() || historyMonths !== months) return;
   const label = periodLabel(year, month, cfg.cutoffDay);
@@ -62,6 +62,7 @@ export async function render({ root, isCurrent }) {
     <div class="page-head"><div><h1>Reportes</h1><p>Análisis de ${label}</p></div>
       <div class="actions"><button class="btn btn-ghost" id="report-export" type="button" aria-haspopup="dialog">${raw(icon('download'))}Exportar período</button></div></div>
     <div class="kpis">
+      <dl class="kpi"><dt>Presupuesto mensual</dt><dd>${s.monthlyBudget > 0 ? money(s.monthlyBudget) : money(s.categoryBudgetTotal)}</dd></dl>
       <dl class="kpi"><dt>Gastado</dt><dd style="color:var(--danger)">${money(s.spent)}</dd></dl>
       <dl class="kpi"><dt>Ingresos</dt><dd style="color:var(--brand)">${money(s.income)}</dd></dl>
       <dl class="kpi"><dt>Balance</dt><dd style="color:${s.balance >= 0 ? 'var(--brand)' : 'var(--danger)'}">${money(s.balance, { sign: true })}</dd></dl>
@@ -87,11 +88,12 @@ export async function render({ root, isCurrent }) {
   requestAnimationFrame(() => root.querySelectorAll('.track > i').forEach((i) => { i.style.width = i.dataset.w + '%'; }));
   $('#report-export', root).addEventListener('click', () => openExport({ year, month, months: historyMonths, householdId }, label));
   $('#months', root).addEventListener('change', (e) => {
-    months = Number(e.target.value);
+    const requestedMonths = Number(e.target.value);
+    months = requestedMonths;
     const exportButton = $('#report-export', root);
     exportButton.disabled = true;
-    render({ root, isCurrent }).catch((error) => {
-      if (!isCurrent() || !exportButton.isConnected) return;
+    render({ root, isCurrent, signal }).catch((error) => {
+      if (error?.name === 'AbortError' || !isCurrent() || !exportButton.isConnected || months !== requestedMonths) return;
       months = historyMonths;
       e.target.value = String(historyMonths);
       exportButton.disabled = false;
