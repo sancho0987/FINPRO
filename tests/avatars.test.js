@@ -93,23 +93,13 @@ describe('Avatares personalizados', () => {
     assert.doesNotMatch(migration, /drop\s+|delete\s+from|truncate\s+/i);
   });
 
-  test('editor visual y secciones principales usan la vista SVG compartida', () => {
-    const editor = readFileSync('public/js/components/avatar-editor.js', 'utf8');
-    const avatarComponent = readFileSync('public/js/components/avatar.js', 'utf8');
-    assert.match(editor, /Vista previa/);
-    assert.match(editor, /Restaurar predeterminado/);
-    assert.match(editor, /data-avatar-choice/);
-    assert.match(editor, /button\.dataset\.avatarChoice === option\.dataset\.avatarChoice/);
-    assert.match(avatarComponent, /<g fill="\$\{a\.hairColor\}">\$\{HAIR\[a\.hairStyle\]\}<\/g>/);
-    assert.match(avatarComponent, /a\.appearance === 'masculine'[\s\S]*a\.appearance === 'feminine'/);
-    for (const file of [
-      'public/js/pages/familia.js',
-      'public/js/pages/perfil.js',
-      'public/js/pages/usuarios.js',
-      'public/js/components/tx.js',
-      'public/js/pages/gastos.js',
-    ]) {
-      assert.match(readFileSync(file, 'utf8'), /avatarMarkup/);
-    }
+  test('la SPA React conserva el modelo de avatar y presenta miembros sin depender de los recursos legacy', () => {
+    const types = readFileSync('client/src/types.ts', 'utf8');
+    const family = readFileSync('client/src/pages/FamilyPage.tsx', 'utf8');
+    const transactionModal = readFileSync('client/src/components/TransactionModal.tsx', 'utf8');
+    assert.match(types, /avatar\?: unknown/);
+    assert.match(family, /member\.emoji/);
+    assert.match(transactionModal, /member\.emoji/);
+    assert.doesNotMatch(family, /public\/js/);
   });
 });

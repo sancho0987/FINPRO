@@ -16,7 +16,7 @@
     "migrate": "node server/scripts/migrate.js",
     "create-admin": "node server/scripts/create-admin.js",
     "test": "node --test",
-    "test:e2e": "playwright test",
+    "test:e2e": "npm run build && playwright test",
     "test:all": "npm test && npm run test:e2e",
     "lint": "eslint . --max-warnings=0",
     "format": "prettier --write .",

@@ -5,9 +5,17 @@ import { currentPeriod } from '../lib';
 import type { Bootstrap, Category, Member, Period, Settings, User } from '../types';
 
 type AuthState = {
-  loading: boolean; user: User | null; settings: Settings | null; categories: Category[]; members: Member[];
-  householdRole: string | null; hasTransactions: boolean; demoEnabled: boolean; period: Period | null;
-  refresh: () => Promise<void>; setPeriod: (period: Period) => void;
+  loading: boolean;
+  user: User | null;
+  settings: Settings | null;
+  categories: Category[];
+  members: Member[];
+  householdRole: string | null;
+  hasTransactions: boolean;
+  demoEnabled: boolean;
+  period: Period | null;
+  refresh: () => Promise<void>;
+  setPeriod: (period: Period) => void;
 };
 const AuthContext = createContext<AuthState | null>(null);
 
@@ -31,13 +39,36 @@ export function AuthProvider({ children }: PropsWithChildren) {
       return;
     }
     setLoading(true);
-    refresh().catch((error: unknown) => { if (!(error instanceof ApiError) || error.status !== 401) console.error(error); }).finally(() => setLoading(false));
+    refresh()
+      .catch((error: unknown) => {
+        if (!(error instanceof ApiError) || error.status !== 401) console.error(error);
+      })
+      .finally(() => setLoading(false));
   }, [refresh, isPublicRoute]);
-  useEffect(() => setUnauthorizedHandler(() => { setData(null); setLoading(false); }), []);
-  const value = useMemo<AuthState>(() => ({
-    loading, user: data?.user ?? null, settings: data?.settings ?? null, categories: data?.categories ?? [], members: data?.members ?? [],
-    householdRole: data?.householdRole ?? null, hasTransactions: data?.hasTransactions ?? false, demoEnabled: data?.demoEnabled !== false, period, refresh, setPeriod,
-  }), [loading, data, period, refresh]);
+  useEffect(
+    () =>
+      setUnauthorizedHandler(() => {
+        setData(null);
+        setLoading(false);
+      }),
+    []
+  );
+  const value = useMemo<AuthState>(
+    () => ({
+      loading,
+      user: data?.user ?? null,
+      settings: data?.settings ?? null,
+      categories: data?.categories ?? [],
+      members: data?.members ?? [],
+      householdRole: data?.householdRole ?? null,
+      hasTransactions: data?.hasTransactions ?? false,
+      demoEnabled: data?.demoEnabled !== false,
+      period,
+      refresh,
+      setPeriod,
+    }),
+    [loading, data, period, refresh]
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

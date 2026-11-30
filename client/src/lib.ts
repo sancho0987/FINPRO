@@ -17,7 +17,8 @@ export const periodLabel = (period: Period, cutoffDay = 1) => {
   return cutoffDay === 1 ? month[0].toUpperCase() + month.slice(1) : `${month[0].toUpperCase() + month.slice(1)} · corte ${cutoffDay}`;
 };
 
-export const money = (value: number, currency = 'COP') => new Intl.NumberFormat('es-CO', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value || 0);
+export const money = (value: number, currency = 'COP') =>
+  new Intl.NumberFormat('es-CO', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value || 0);
 export const today = () => new Date().toLocaleDateString('en-CA');
 export const periodQuery = (period: Period) => ({ year: period.year, month: period.month });
 export const periodRange = (period: Period, settings: Settings) => {

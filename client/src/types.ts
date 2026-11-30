@@ -53,7 +53,10 @@ export interface Transaction {
   member?: Member | null;
 }
 
-export interface Period { year: number; month: number }
+export interface Period {
+  year: number;
+  month: number;
+}
 
 export interface Bootstrap {
   user: User;

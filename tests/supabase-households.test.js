@@ -64,9 +64,9 @@ test('the current Supabase router does not expose invitation or household-switch
     readFileSync('server/supabase/api.js', 'utf8'),
     readFileSync('server/supabase/session.js', 'utf8'),
     readFileSync('server/supabase/auth.js', 'utf8'),
-    readFileSync('public/js/pages/familia.js', 'utf8'),
-    readFileSync('public/js/app.js', 'utf8'),
-    readFileSync('public/js/auth.js', 'utf8'),
+    readFileSync('client/src/pages/FamilyPage.tsx', 'utf8'),
+    readFileSync('client/src/App.tsx', 'utf8'),
+    readFileSync('client/src/components/AuthPage.tsx', 'utf8'),
   ].join('\n');
   assert.doesNotMatch(
     files,

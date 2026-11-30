@@ -9,10 +9,15 @@ for (const suffix of ['', '-wal', '-shm']) {
   if (fs.existsSync(target)) fs.unlinkSync(target);
 }
 
-process.env.NODE_ENV = 'test';
+// La SPA construida se sirve durante las pruebas de navegador. No usamos NODE_ENV=test
+// porque ese modo omite intencionalmente los archivos estáticos del cliente.
+process.env.NODE_ENV = 'development';
 process.env.DATABASE_PATH = databasePath;
 process.env.BCRYPT_ROUNDS = '4';
 process.env.PORT = '4173';
+// Evita que las credenciales locales de .env conecten la suite a Supabase.
+process.env.SUPABASE_URL = '';
+process.env.SUPABASE_ANON_KEY = '';
 
 const { createApp } = require('../../server/app');
 const auth = require('../../server/services/authService');

@@ -1,5 +1,10 @@
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string, public fields: Record<string, string> = {}) {
+  constructor(
+    public status: number,
+    public code: string,
+    message: string,
+    public fields: Record<string, string> = {}
+  ) {
     super(message);
   }
 }
@@ -7,7 +12,9 @@ export class ApiError extends Error {
 type RequestOptions = { silent401?: boolean; signal?: AbortSignal };
 let onUnauthorized: () => void = () => undefined;
 
-export function setUnauthorizedHandler(handler: () => void) { onUnauthorized = handler; }
+export function setUnauthorizedHandler(handler: () => void) {
+  onUnauthorized = handler;
+}
 
 function query(params: Record<string, string | number | boolean | undefined | null> = {}) {
   const q = new URLSearchParams();
@@ -22,7 +29,13 @@ async function request<T>(method: string, path: string, body?: unknown, options:
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   let response: Response;
   try {
-    response = await fetch(path, { method, credentials: 'same-origin', headers, signal: options.signal, body: body === undefined ? undefined : JSON.stringify(body) });
+    response = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers,
+      signal: options.signal,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
   } catch (error) {
     if ((error as Error).name === 'AbortError') throw error;
     throw new ApiError(0, 'NETWORK', 'No se pudo conectar con el servidor. Revisa tu conexión.');
@@ -37,7 +50,8 @@ async function request<T>(method: string, path: string, body?: unknown, options:
 }
 
 export const api = {
-  get: <T>(path: string, params?: Record<string, string | number | boolean | undefined | null>, options?: RequestOptions) => request<T>('GET', path + query(params), undefined, options),
+  get: <T>(path: string, params?: Record<string, string | number | boolean | undefined | null>, options?: RequestOptions) =>
+    request<T>('GET', path + query(params), undefined, options),
   post: <T>(path: string, body: unknown = {}, options?: RequestOptions) => request<T>('POST', path, body, options),
   put: <T>(path: string, body: unknown, options?: RequestOptions) => request<T>('PUT', path, body, options),
   patch: <T>(path: string, body: unknown, options?: RequestOptions) => request<T>('PATCH', path, body, options),
