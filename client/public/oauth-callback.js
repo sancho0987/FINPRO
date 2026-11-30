@@ -40,7 +40,8 @@
       });
       const data = await response.json().catch(() => null);
       if (!response.ok || !data?.ok) {
-        const safeMessage = typeof data?.error?.message === 'string' ? data.error.message : 'No pudimos completar el inicio de sesión con Google. Inténtalo de nuevo.';
+        const safeMessage =
+          typeof data?.error?.message === 'string' ? data.error.message : 'No pudimos completar el inicio de sesión con Google. Inténtalo de nuevo.';
         const safeCode = typeof data?.error?.code === 'string' && /^[A-Z0-9_]{1,64}$/.test(data.error.code) ? ` (${data.error.code})` : '';
         throw new Error(`${safeMessage}${safeCode}`);
       }
