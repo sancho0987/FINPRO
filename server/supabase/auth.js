@@ -34,6 +34,16 @@ function sameState(expected, actual) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+function oauthAppUrl(req) {
+  // Vite proxies /api while preserving Host. In local development this makes
+  // OAuth follow the browser origin (5173) even if an old .env still says 3000.
+  // Production never derives a public URL from a request header.
+  if (config.isProd || typeof req?.get !== 'function') return config.appUrl;
+  const host = req.get('host') || '';
+  if (/^(localhost|127\.0\.0\.1)(?::\d{1,5})?$/i.test(host)) return `http://${host}`;
+  return config.appUrl;
+}
+
 async function authRequest(path, { method = 'POST', body, accessToken } = {}) {
   const headers = { apikey: config.supabaseAnonKey, 'Content-Type': 'application/json' };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
@@ -110,7 +120,7 @@ async function login(req, res) {
 function beginGoogle(req, res) {
   if (!config.googleLoginEnabled) throw forbidden('El inicio de sesión con Google no está habilitado.');
   const state = randomToken();
-  const callback = new URL('/oauth-callback.html', config.appUrl);
+  const callback = new URL('/oauth-callback.html', oauthAppUrl(req));
   callback.searchParams.set('state', state);
   const authorize = new URL('/auth/v1/authorize', config.supabaseUrl);
   authorize.searchParams.set('provider', 'google');
@@ -233,5 +243,6 @@ module.exports = {
   safeNext,
   encodeOAuthState,
   decodeOAuthState,
+  oauthAppUrl,
   GOOGLE_OAUTH_COOKIE,
 };

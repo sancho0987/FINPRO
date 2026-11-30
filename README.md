@@ -25,7 +25,9 @@ En modo SQLite local, al iniciar el servidor se crea `data/finpro.db`; las migra
 
 El esquema Supabase contiene `profiles`, `households`, `household_members`, `family_members`, `categories`, `incomes`, `expenses` y `budgets`. La vista `transactions` unifica ingresos y gastos. Los montos se guardan en centavos. RLS permite lectura a miembros activos del hogar; los miembros escriben sus propios movimientos y titulares/administradores administran la configuración y el hogar.
 
-El historial de migraciones activo es lineal y reproducible: `202611240001`–`202611240008`, `202611260001_add_monthly_budget`, `202611260002_transaction_page_rpc`, `202611260003_family_avatars` y `202611260004_audit_logs`. En una base nueva, ejecuta `supabase db reset` localmente para reconstruir el esquema desde cero o `supabase db push` en un proyecto remoto vacío. En una base ya existente, primero toma un respaldo, ejecuta los `supabase/verification/preflight*.sql` de solo lectura y compara el resultado; después reconcilia una sola vez las versiones que ya estén aplicadas con `supabase migration repair` y ejecuta `supabase db push`. Finalmente, vuelve a ejecutar los preflight y las pruebas de humo de staging. Nunca marques una migración como aplicada sin comprobar que sus objetos ya existen y coinciden con el SQL versionado.
+El historial de migraciones activo es lineal y reproducible: `202611240001`–`202611240008`, `202611260001_add_monthly_budget`, `202611260002_transaction_page_rpc`, `202611260003_family_avatars`, `202611260004_audit_logs` y `202611300001_resilient_household_onboarding`. En una base nueva, ejecuta `supabase db reset` localmente para reconstruir el esquema desde cero o `supabase db push` en un proyecto remoto vacío. En una base ya existente, primero toma un respaldo, ejecuta los `supabase/verification/preflight*.sql` de solo lectura y compara el resultado; después reconcilia una sola vez las versiones que ya estén aplicadas con `supabase migration repair` y ejecuta `supabase db push`. Finalmente, vuelve a ejecutar los preflight y las pruebas de humo de staging. Nunca marques una migración como aplicada sin comprobar que sus objetos ya existen y coinciden con el SQL versionado.
+
+Si ya hay usuarios de Auth sin una fila en `household_members`, aplica primero la migración y ejecuta una sola vez [`supabase/repair/repair_orphaned_households.sql`](supabase/repair/repair_orphaned_households.sql) en el SQL Editor. El script es idempotente: repara todos los usuarios huérfanos, vuelve a crear el trigger de Auth y al final consulta el estado de `nicolasandresrojas1804@gmail.com`. No desactiva RLS ni requiere una clave `service_role` en la aplicación.
 
 La migración `202611260001_add_monthly_budget.sql` añade el presupuesto mensual global, `202611260002_transaction_page_rpc.sql` desplaza filtros, paginación y totales de movimientos a PostgreSQL, y `202611260003_family_avatars.sql` añade avatares a perfiles e integrantes. El SQL de invitaciones y multi-hogar permanece en `supabase/deferred/` fuera del historial activo porque esa funcionalidad aún no está expuesta por la aplicación; no forma parte de esta versión. FINPRO conserva un hogar por usuario.
 
@@ -57,7 +59,24 @@ npm start          # producción/uso normal
 npm run dev        # recarga automática al editar el servidor
 ```
 
-Abre **http://localhost:3000** — el backend sirve también el frontend, no hay que iniciar nada más. En SQLite local puedes cargar datos de muestra; están desactivados cuando se usa Supabase.
+Con `npm start`, abre **http://localhost:3000**: el backend sirve el frontend ya construido. Con `npm run dev`, abre **http://localhost:5173**. En SQLite local puedes cargar datos de muestra; están desactivados cuando se usa Supabase.
+
+### Google OAuth en desarrollo local
+
+Para OAuth usa `npm run dev` y abre **http://localhost:5173**: Vite entrega el
+frontend y reenvía `/api` a Express en el puerto 3000. El `.env` debe contener
+`APP_URL=http://localhost:5173`, `GOOGLE_LOGIN_ENABLED=true` y mantener
+`COOKIE_SECURE` sin definir (en desarrollo equivale a `false`). En Supabase
+registra `http://localhost:5173/oauth-callback.html` y
+`http://localhost:5173/**` como Redirect URLs, y registra
+`http://localhost:5173` como origen autorizado en Google Cloud. Vite usa
+estrictamente el puerto 5173 para impedir que un cambio automático de puerto
+invalide OAuth.
+
+Si prefieres probar el artefacto de producción localmente, ejecuta
+`npm run build && npm start`, abre **http://localhost:3000** y cambia
+temporalmente `APP_URL` junto con las URLs autorizadas a `http://localhost:3000`.
+No mezcles ambos modos.
 
 ## 6. Recuperación de contraseña y correo (servicio externo)
 
@@ -115,6 +134,6 @@ legacy/  prototipo original (FINPRO.original.html)
 
 ## 11. Despliegue (notas)
 
-Render: conecta el repositorio usando el blueprint `render.yaml` (build `npm ci`, start `npm start`, comprobación `/api/health`, despliegue automático desactivado). Configura `NODE_ENV=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY` y `TRUST_PROXY=1`; usa la clave publicable o anon, nunca `service_role` ni `secret`. `APP_URL` usa `RENDER_EXTERNAL_URL` automáticamente y solo hace falta definirla si se usa un dominio propio. El servidor falla al arrancar en producción si faltan las variables Supabase, evitando SQLite efímero. En Supabase Auth, permite el dominio HTTPS de Render y las rutas `/app` y `/reset.html`; revisa confirmación de correo y SMTP antes de habilitar el servicio. SQLite no es persistente entre despliegues de Render y no debe usarse como base de producción.
+Render: conecta el repositorio usando el blueprint `render.yaml` (build `npm ci && npm run build`, start `npm start`, comprobación `/api/health`, despliegue automático desactivado). Configura `NODE_ENV=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_LOGIN_ENABLED=true` y `TRUST_PROXY=1`; usa la clave publicable o anon, nunca `service_role` ni `secret`. `APP_URL` usa `RENDER_EXTERNAL_URL` automáticamente y solo hace falta definirla si se usa un dominio propio. El servidor falla al arrancar en producción si faltan las variables Supabase, evitando SQLite efímero. En Supabase Auth, permite el dominio HTTPS de Render y las rutas `/app`, `/reset.html` y `/oauth-callback.html`; revisa confirmación de correo y SMTP antes de habilitar el servicio. SQLite no es persistente entre despliegues de Render y no debe usarse como base de producción.
 
 Variables opcionales de la aplicación: `SESSION_TTL_DAYS`, `COOKIE_SECURE`, `TRUST_PROXY`, `ALLOW_REGISTRATION` y `PORT`. `DATABASE_PATH` y las variables SMTP de la aplicación se usan para el modo SQLite; en producción Supabase Auth administra confirmación y recuperación de correo.

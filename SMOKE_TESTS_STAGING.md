@@ -20,6 +20,11 @@ la persona responsable. No uses datos financieros reales.
       sesión.
 - [ ] Confirmar el correo si está habilitado en el proyecto y comprobar que el
       enlace vuelve a staging, nunca a producción.
+- [ ] Iniciar sesión con Google con una cuenta de prueba nueva: confirmar que el
+      callback termina en el resumen, no deja tokens en la URL y crea un perfil,
+      hogar, membresía activa de titular y las categorías base.
+- [ ] Repetir inicio con la misma cuenta de Google y confirmar que conserva el
+      mismo hogar y no duplica categorías ni membresías.
 - [ ] Solicitar recuperación de contraseña, fijar una contraseña nueva e iniciar
       sesión con ella.
 - [ ] Comprobar que el mensaje de recuperación no revela si un correo existe.
