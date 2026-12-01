@@ -44,12 +44,13 @@ function oauthAppUrl(req) {
   return config.appUrl;
 }
 
-async function authRequest(path, { method = 'POST', body, accessToken } = {}) {
+async function authRequest(path, { method = 'POST', body, accessToken, signal } = {}) {
   const headers = { apikey: config.supabaseAnonKey, 'Content-Type': 'application/json' };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   const response = await fetch(`${config.supabaseUrl}/auth/v1${path}`, {
     method,
     headers,
+    signal,
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const data = await response.json().catch(() => ({}));
@@ -130,6 +131,7 @@ function beginGoogle(req, res) {
 }
 
 async function completeGoogle(req, res) {
+  if (!config.googleLoginEnabled) throw forbidden('El inicio de sesión con Google no está habilitado.');
   const saved = decodeOAuthState(req.cookies?.[GOOGLE_OAUTH_COOKIE]);
   res.clearCookie(GOOGLE_OAUTH_COOKIE, { ...oauthCookieOptions(), maxAge: undefined });
   if (!saved || !sameState(saved.state, req.valid.body.state)) throw forbidden('No se pudo validar el inicio de sesión con Google. Inténtalo de nuevo.');
@@ -186,7 +188,7 @@ async function completeRecovery(req, res) {
 
 async function updateProfile(req, res) {
   const { name, email } = req.valid.body;
-  const changes = { data: { ...req.user.user_metadata, full_name: name } };
+  const changes = { data: { ...req.user.userMetadata, full_name: name } };
   if (email !== req.user.email) changes.email = email;
   await authRequest('/user', { method: 'PUT', accessToken: req.supabaseAccessToken, body: changes });
   const { error } = await req.supabase.from('profiles').update({ full_name: name }).eq('id', req.user.id);

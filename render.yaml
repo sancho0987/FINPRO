@@ -13,9 +13,9 @@ services:
       - key: NODE_ENV
         value: production
       - key: TRUST_PROXY
-        value: '1'
+        value: "1"
       - key: ALLOW_REGISTRATION
-        value: 'true'
+        value: "true"
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_ANON_KEY

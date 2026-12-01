@@ -2,7 +2,17 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { authRequest } = require('../server/supabase/auth');
+const { authRequest, register } = require('../server/supabase/auth');
+const config = require('../server/config');
+
+test('Supabase registration respects the application registration switch', async (t) => {
+  const previous = config.allowRegistration;
+  config.allowRegistration = false;
+  t.after(() => { config.allowRegistration = previous; });
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected Auth call'); });
+  await assert.rejects(register({ valid: { body: {} } }, {}), (error) => error.status === 403);
+  assert.equal(fetch.mock.callCount(), 0);
+});
 
 test('Supabase email delivery errors are reported with an actionable message and no PII', async (t) => {
   const originalFetch = globalThis.fetch;

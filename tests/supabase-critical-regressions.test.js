@@ -318,11 +318,11 @@ test('La lista Supabase conserva la carga cuando la migración de la RPC aún no
 });
 
 test('La migración mensual es aditiva y reinicia el presupuesto global al borrar datos', () => {
-  const sql = readFileSync('supabase/migrations/202611260001_add_monthly_budget.sql', 'utf8');
+  const sql = readFileSync('supabase/migrations/202611270003_add_monthly_budget.sql', 'utf8');
   assert.match(sql, /add column if not exists monthly_budget_cents bigint not null default 0/i);
   assert.match(sql, /monthly_budget_cents >= 0/i);
   assert.match(sql, /monthly_budget_cents = 0/i);
-  assert.match(sql, /grant execute on function public\.wipe_own_household\(\) to authenticated/i);
+  assert.match(sql, /grant execute on function public\.wipe_own_household\(uuid, uuid\) to authenticated/i);
 });
 
 test('La migración de movimientos conserva RLS y limita los argumentos de paginación', () => {

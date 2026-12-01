@@ -52,7 +52,7 @@ function csrfGuard(req, _res, next) {
 }
 
 let redisClient = null;
-if (config.redisUrl) {
+if (config.rateLimit.enabled && config.redisUrl) {
   redisClient = createClient({ url: config.redisUrl });
   redisClient.on('error', (err) => logger.error({ err }, 'Rate-limit Redis client error'));
   redisClient.connect().catch((err) => logger.error({ err }, 'Rate-limit Redis connection failed'));

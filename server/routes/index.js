@@ -63,7 +63,9 @@ api.put('/transactions/:id', validate('body', S.transaction), txC.update);
 api.delete('/transactions/:id', txC.remove);
 
 api.get('/reports/summary', validate('query', S.periodQuery), repC.summary);
+api.get('/reports/family', validate('query', S.periodQuery), repC.family);
 api.get('/reports/monthly', validate('query', S.periodQuery), repC.monthly);
+api.get('/reports/export', validate('query', S.reportExportQuery), repC.exportPeriod);
 
 api.get('/data/export.json', dataC.exportJson);
 api.post('/data/demo', dataC.demo);

@@ -1,18 +1,10 @@
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-
-const databasePath = path.join(__dirname, '..', '..', 'data', 'e2e.db');
-for (const suffix of ['', '-wal', '-shm']) {
-  const target = databasePath + suffix;
-  if (fs.existsSync(target)) fs.unlinkSync(target);
-}
-
 process.env.NODE_ENV = 'test';
-process.env.DATABASE_PATH = databasePath;
+process.env.DATABASE_PATH = ':memory:';
 process.env.BCRYPT_ROUNDS = '4';
 process.env.PORT = '4173';
+process.env.RATE_LIMIT_REDIS_URL = ' ';
 
 const { createApp } = require('../../server/app');
 const auth = require('../../server/services/authService');

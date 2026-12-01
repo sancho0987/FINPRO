@@ -8,7 +8,7 @@ const source = (file) => readFileSync(file, 'utf8');
 
 test('el cliente HTTP conserva AbortError y transmite AbortSignal a fetch', () => {
   const api = source('public/js/api.js');
-  assert.match(api, /\{ silent401 = false, signal \}/);
+  assert.match(api, /\{ silent401 = false, signal, download = false \}/);
   assert.match(api, /\{ signal \}/);
   assert.match(api, /error\?\.name === 'AbortError'/);
 });

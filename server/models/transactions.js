@@ -112,12 +112,29 @@ function list(userId, f, antLimitCents = 0) {
   };
 }
 
-function listAll(userId, f, antLimitCents = 0) {
+function readAll(userId, f, select, sort = SORTS.date, dir = 'DESC') {
   const { sql, params } = buildWhere(userId, f);
-  return getDb()
-    .prepare(`${SELECT} WHERE ${sql} ORDER BY t.date DESC, t.id DESC`)
-    .all(...params)
-    .map((r) => toDto(r, antLimitCents));
+  return getDb().prepare(`${select} WHERE ${sql} ORDER BY ${sort} ${dir}, t.id DESC`).all(...params);
+}
+
+function listAll(userId, f, antLimitCents = 0) {
+  return readAll(userId, f, SELECT).map((r) => toDto(r, antLimitCents));
+}
+
+function listForReport(userId, filters, antLimitCents) {
+  const select = `SELECT t.type, CAST(t.amount_cents AS TEXT) AS export_cents, t.date, t.description, t.note,
+    t.category_id, c.name AS category_name, c.is_ant, m.name AS member_name
+    FROM transactions t JOIN categories c ON c.id = t.category_id LEFT JOIN members m ON m.id = t.member_id`;
+  return readAll(userId, filters, select, SORTS[filters.sort], filters.dir === 'asc' ? 'ASC' : 'DESC')
+    .map((row) => {
+      const cents = BigInt(row.export_cents);
+      return {
+        type: row.type, date: row.date, description: row.description, note: row.note, cents,
+        categoryId: row.category_id, category: { name: row.category_name },
+        member: row.member_name ? { name: row.member_name } : null,
+        isAnt: row.type === 'gasto' && (Boolean(row.is_ant) || cents < antLimitCents),
+      };
+    });
 }
 
 function create(userId, t) {
@@ -140,4 +157,4 @@ const remove = (userId, id) => getDb().prepare('DELETE FROM transactions WHERE i
 const removeAll = (userId) => getDb().prepare('DELETE FROM transactions WHERE user_id = ?').run(userId).changes;
 const count = (userId) => getDb().prepare('SELECT COUNT(*) c FROM transactions WHERE user_id = ?').get(userId).c;
 
-module.exports = { find, list, listAll, create, update, remove, removeAll, count };
+module.exports = { find, list, listAll, listForReport, create, update, remove, removeAll, count };

@@ -9,8 +9,9 @@ async function checkSQLite() {
 }
 
 async function checkSupabase(client = publicClient()) {
-  const result = await client.from('profiles').select('id', { head: true }).limit(1);
-  if (result.error) throw result.error;
+  const result = await client.from('profiles').select('id').limit(0);
+  // PostgreSQL can report that the anonymous role has no access to profiles.
+  if (result.error && result.error.code !== '42501') throw result.error;
 }
 
 const makeHealthHandler =

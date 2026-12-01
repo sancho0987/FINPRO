@@ -128,6 +128,17 @@ function summary(userId, { year, month, today }) {
   };
 }
 
+function family(user, { year, month }) {
+  const period = getPeriod(year, month, settingsModel.get(user.id).cutoffDay);
+  const movements = getDb().prepare(`
+    SELECT id, type, amount_cents AS cents, description, date, category_id AS categoryId, member_id AS memberId
+    FROM transactions
+    WHERE user_id = ? AND date BETWEEN ? AND ?
+    ORDER BY date, id
+  `).all(user.id, period.from, period.to).map((row) => ({ ...row, authorId: user.id, authorName: user.name }));
+  return { period, movements };
+}
+
 function monthly(userId, { year, month, months }) {
   const db = getDb();
   const cfg = settingsModel.get(userId);
@@ -145,4 +156,4 @@ function monthly(userId, { year, month, months }) {
   return out;
 }
 
-module.exports = { summary, monthly };
+module.exports = { summary, family, monthly };

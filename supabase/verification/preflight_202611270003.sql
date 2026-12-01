@@ -1,4 +1,4 @@
--- Read-only preflight for migration 202611260001_add_monthly_budget.sql.
+-- Read-only preflight for migration 202611270003_add_monthly_budget.sql.
 -- Run this before and after deployment to confirm the column and reset RPC.
 select column_name, data_type, is_nullable, column_default
 from information_schema.columns
