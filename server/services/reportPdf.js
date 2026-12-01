@@ -186,13 +186,16 @@ function createPdf(report) {
 
     const fixed = [['Fecha', 64], ['Tipo', 50], ['Categoría', 96], [`Monto (${report.currency})`, 137, 'right']];
     const author = report.shared ? 86 : 0;
-    const free = width() - 64 - 50 - 96 - 137 - 83 - author;
-    const columns = [...fixed, ['Descripción y nota', free], ['Miembro', 83]];
+    const member = report.personal ? 0 : 83;
+    const free = width() - 64 - 50 - 96 - 137 - member - author;
+    const columns = [...fixed, ['Descripción y nota', free]];
+    if (member) columns.push(['Miembro', member]);
     if (author) columns.push(['Registrado por', author]);
     drawTable(y, 'Historial de movimientos', columns, report.movements.map((tx) => {
       const note = printText(tx.note);
       const description = [printText(tx.description), note ? `Nota: ${note}` : '', tx.isAnt ? 'Gasto hormiga' : ''].filter(Boolean).join('\n');
-      const row = [formatDate(tx.date), tx.type === 'ingreso' ? 'Ingreso' : 'Gasto', printText(categoryName(tx)), cash(tx.cents), description, printText(tx.member?.name)];
+      const row = [formatDate(tx.date), tx.type === 'ingreso' ? 'Ingreso' : 'Gasto', printText(categoryName(tx)), cash(tx.cents), description];
+      if (member) row.push(printText(tx.member?.name));
       if (author) row.push(printText(tx.authorName));
       return row;
     }));

@@ -92,8 +92,10 @@ create function public.finpro_fixture_version() returns text language sql stable
   select 'disposable-postgresql-' || current_setting('server_version')
 $f$;
 '@
+  $personalMigration = '202611300001_personal_finance.sql'
   $migrations=Get-ChildItem -LiteralPath 'supabase/migrations' -Filter '*.sql' | Sort-Object Name
   foreach ($migration in $migrations) {
+    if ($migration.Name -ge $personalMigration) { break }
     if ($migration.Name -eq '202611270001_shared_households.sql') {
       Invoke-Pg -c @'
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -108,9 +110,11 @@ create table finpro_fixture.original_expense as select * from public.expenses;
       $before = Invoke-Pg -At -f 'supabase/verification/compare_household_migration_data.sql'
     }
     Invoke-Pg -f $migration.FullName
+    if ($migration.Name -eq '202611270002_personal_movements.sql') {
+      $after = Invoke-Pg -At -f 'supabase/verification/compare_household_migration_data.sql'
+    }
   }
   Invoke-Pg -f 'supabase/verification/preflight_shared_households.sql' | Out-Null
-  $after = Invoke-Pg -At -f 'supabase/verification/compare_household_migration_data.sql'
   if (!$before -or !$after -or (Compare-Object $before $after)) {
     throw 'Original app or Auth data changed during migration'
   }
@@ -138,6 +142,28 @@ $f$;
   & $restExe --version
   $restProcess=Start-Process -FilePath $restExe -WorkingDirectory $fixture -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $fixture 'rest.out') -RedirectStandardError (Join-Path $fixture 'rest.err')
   Await-Service "$restBase/" $restProcess
+
+  $personalBefore = @(Invoke-Pg -At -f 'supabase/verification/preflight_202611300001.sql')
+  if ($personalBefore[0] -ne 'f|f|f|f|f|f') { throw 'Unexpected personal budget table before migration' }
+  & node 'supabase/verification/run_households_browser_local.cjs' $authBase $restBase $playwright $browser '--before-personal-migration'
+  if ($LASTEXITCODE -ne 0) { throw 'Pre-migration browser test failed' }
+
+  foreach ($migration in ($migrations | Where-Object Name -GE $personalMigration)) {
+    Invoke-Pg -f $migration.FullName
+  }
+  $personalAfter = @(Invoke-Pg -At -f 'supabase/verification/preflight_202611300001.sql')
+  if ($personalAfter[0] -ne 't|t|t|t|t|f' -or $personalAfter[-1] -ne 't') { throw 'Personal budget schema or household budget grant is incomplete' }
+  $personalEndpoint = "$restBase/personal_finance_settings?select=user_id&limit=0"
+  $reloadObserved = $false
+  for ($i=0; $i -lt 50; $i++) {
+    $probe = Invoke-WebRequest -Uri $personalEndpoint -SkipHttpErrorCheck -TimeoutSec 2
+    $code = ($probe.Content | ConvertFrom-Json).code
+    if ($probe.StatusCode -in 401,403 -and $code -eq '42501') { $reloadObserved = $true; break }
+    if ($code -ne 'PGRST205') { throw "Unexpected personal budget REST probe result: $($probe.StatusCode) $code" }
+    Start-Sleep -Milliseconds 200
+  }
+  if (!$reloadObserved) { throw 'PostgREST did not reload the personal budget schema' }
+  Write-Output 'PASS migrated the running database, reloaded PostgREST and preserved anonymous denial'
   & node 'supabase/verification/run_households_browser_local.cjs' $authBase $restBase $playwright $browser
   if ($LASTEXITCODE -ne 0) { throw 'Browser test failed' }
 } catch {

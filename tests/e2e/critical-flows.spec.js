@@ -55,9 +55,21 @@ test('registro, presupuesto y movimientos funcionan de punta a punta', async ({ 
   await expect(page.getByText('Movimiento actualizado')).toBeVisible();
   await expect(page.getByText('Mercado E2E editado')).toBeVisible();
 
-  const download = page.waitForEvent('download');
-  await page.locator('#export').click();
-  expect((await download).suggestedFilename()).toMatch(/finpro-movimientos\.csv/);
+  for (const [label, filename] of [
+    ['CSV', /finpro-movimientos\.csv$/],
+    ['PDF', /finpro-.*\.pdf$/],
+    ['Excel', /finpro-.*\.xlsx$/],
+  ]) {
+    await page.getByRole('button', { name: 'Exportar', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Exportar movimientos' });
+    const [download] = await Promise.all([
+      page.waitForEvent('download'),
+      dialog.getByRole('button', { name: 'Descargar ' + label }).click(),
+    ]);
+    expect(download.suggestedFilename()).toMatch(filename);
+    expect(await download.failure()).toBeNull();
+    await expect(dialog).toBeHidden();
+  }
 });
 
 test('un administrador puede cambiar el rol de una cuenta', async ({ page }, testInfo) => {

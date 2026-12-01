@@ -3,11 +3,11 @@ import { avatarMarkup } from './avatar.js';
 
 export const antPill = html`<span class="pill" title="Gasto hormiga: compra pequeña o de una categoría hormiga">🐜 hormiga</span>`;
 
-export function txRow(t) {
+export function txRow(t, currency) {
   const sub = [t.category?.name, t.member?.name, fmtDate(t.date), t.authorName && `Registrado por ${t.authorName}`].filter(Boolean).join(' · ');
   const content = html`<span class="tx-ico" style="--c:${t.category?.color || '#64748b'}">${t.category?.emoji}</span>
     <span class="tx-body"><span class="tx-title"><span class="tx-text">${t.description}</span>${t.isAnt ? antPill : ''}</span><span class="tx-sub">${t.member ? avatarMarkup(t.member.avatar, { size: 20, label: `Avatar de ${t.member.name}`, background: t.member.color }) : ''}${sub}</span></span>
-    <span class="amt ${t.type === 'ingreso' ? 'pos' : 'neg'}">${t.type === 'ingreso' ? '+' : '−'}${money(t.amount)}</span>`;
+    <span class="amt ${t.type === 'ingreso' ? 'pos' : 'neg'}">${t.type === 'ingreso' ? '+' : '−'}${money(t.amount, { currency })}</span>`;
   return t.canEdit === false ? html`<div class="tx">${content}</div>`
     : html`<button class="tx" type="button" data-edit-tx="${t.id}" aria-label="Editar ${t.description}">${content}</button>`;
 }
@@ -21,5 +21,4 @@ export function budgetStatus(spent, budget, alertPct) {
   return spent > 0 ? { key: 'ok', label: 'Dentro del límite', cls: 'ok', pct } : { key: 'idle', label: 'Sin uso', cls: '', pct };
 }
 
-export const periodQuery = (app) => ({ year: app.period.year, month: app.period.month });
 export { raw };

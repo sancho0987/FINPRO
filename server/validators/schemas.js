@@ -195,9 +195,30 @@ const periodQuery = z.object({
   months: z.coerce.number().int().min(1).max(24).optional().default(6),
 });
 
-const reportExportQuery = periodQuery.extend(txQuery.omit({ page: true, limit: true }).shape)
-  .extend({ format: z.enum(['xlsx', 'pdf', 'csv']), householdId: z.uuid().optional() })
-  .refine(({ from, to }) => !from || !to || from <= to, { path: ['to'], message: 'La fecha final debe ser igual o posterior a la inicial.' });
+const scopeFields = { visibility: z.enum(['personal', 'shared']).optional(), householdId: z.uuid().optional() };
+const ownAccountScope = (q) => q.visibility !== 'personal' || !q.householdId;
+const scopeError = { path: ['householdId'], message: 'El contexto personal pertenece a tu cuenta.' };
+const financialScope = z.object(scopeFields).refine(ownAccountScope, scopeError);
+const financialTxQuery = financialScope.safeExtend(txQuery.shape);
+const financialPeriodQuery = periodQuery.extend(scopeFields).refine(ownAccountScope, scopeError);
+const reportExportQuery = financialPeriodQuery.safeExtend(txQuery.omit({ page: true, limit: true }).shape)
+  .safeExtend({ format: z.enum(['xlsx', 'pdf', 'csv']) })
+  .refine(({ from, to }) => !from || !to || from <= to, { path: ['to'], message: 'La fecha final debe ser igual o posterior a la inicial.' })
+  .refine((q) => q.visibility !== 'personal' || (!q.memberId && !q.categoryId),
+    { path: ['visibility'], message: 'Usa filtros personales para un informe personal.' });
+
+const personalFinance = z.object({
+  monthlyBudget: c.money('El presupuesto mensual', { allowZero: true }),
+  antLimit: c.money('El límite de gasto hormiga', { allowZero: true }),
+  categoryBudgets: z.array(z.object({
+    name: z.string().trim().min(1).max(60),
+    budget: c.money('El presupuesto de la categoría', { allowZero: true }),
+  })).max(200).refine((budgets) => new Set(budgets.map(({ name }) => name)).size === budgets.length, {
+    message: 'Cada categoría puede tener un solo presupuesto.',
+  }).refine((budgets) => Number.isSafeInteger(budgets.reduce((sum, { budget }) => sum + Math.round(budget * 100), 0)), {
+    message: 'El total de los presupuestos por categoría es demasiado grande.',
+  }),
+});
 
 const admin = {
   listUsers: z.object({
@@ -215,4 +236,4 @@ const admin = {
     .refine((v) => v.role !== undefined || v.isActive !== undefined, 'No hay cambios para aplicar.'),
 };
 
-module.exports = { auth, settings, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, txQuery, periodQuery, reportExportQuery, admin, CURRENCIES, ROLES };
+module.exports = { auth, settings, personalFinance, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, txQuery, financialTxQuery, periodQuery, financialPeriodQuery, financialScope, reportExportQuery, admin, CURRENCIES, ROLES };

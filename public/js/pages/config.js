@@ -1,18 +1,33 @@
 import { api } from '../api.js';
 import { html, raw, setHtml, $, $$, money } from '../utils.js';
 import { icon } from '../icons.js';
-import { app, canManageHousehold, notifyChange } from '../store.js';
+import { app, canManageHousehold, notifyChange, resetPeriod } from '../store.js';
 import { toast, setLoading, showFieldErrors, clearFieldErrors, setFormError, runRules, validators as v, passwordDialog, liveValidate } from '../ui.js';
-import { openCategoryModal, deleteCategory } from '../forms.js';
+import { openCategoryModal, deleteCategory, editPersonalFinance } from '../forms.js';
 
 const CURRENCIES = { COP: 'COP — Peso colombiano', USD: 'USD — Dólar estadounidense', EUR: 'EUR — Euro', MXN: 'MXN — Peso mexicano', ARS: 'ARS — Peso argentino' };
 
-export async function render({ root }) {
+export async function render({ root, signal }) {
   const c = app.settings;
   const householdId = app.householdId;
   const canManage = canManageHousehold();
+  const heading = html`<div class="page-head"><div><h1>Configuración</h1></div></div>`;
+  const personalBudget = app.sharedHouseholds ? html`<section class="panel mb" aria-labelledby="personal-budget-title">
+    <div class="panel-head"><h2 id="personal-budget-title">Presupuesto personal</h2></div>
+    <div class="action-row"><span>Presupuesto mensual, categorías y límite de gastos hormiga en COP.</span>
+      <button class="btn btn-ghost btn-sm" type="button" data-personal-finance>Editar presupuesto personal</button></div>
+    <p class="form-error" data-personal-finance-error role="alert" hidden></p>
+  </section>` : '';
+  root.addEventListener('click', (event) => {
+    const edit = event.target.closest('[data-personal-finance]');
+    if (edit) void editPersonalFinance(edit, $('[data-personal-finance-error]', root), signal);
+  });
+  if (app.sharedHouseholds && !householdId) {
+    setHtml(root, html`${heading}${personalBudget}`);
+    return;
+  }
   setHtml(root, html`
-    <div class="page-head"><div><h1>Configuración</h1><p>Personaliza tu hogar, presupuestos y datos</p></div></div>
+    ${heading}${personalBudget}
     <form id="cfg-form" novalidate>
       <div class="form-error" hidden role="alert"></div>
       <div class="grid-2">
@@ -40,8 +55,8 @@ export async function render({ root }) {
       ${canManage ? html`<div style="display:flex;justify-content:flex-end;margin-bottom:24px"><button class="btn btn-primary" type="submit" id="save-cfg">Guardar cambios</button></div>` : ''}
     </form>
     <section class="panel mb"><div class="panel-head"><h2>Tus datos</h2></div>
-      <div class="action-row"><div><b>Exportar movimientos</b><span>Descarga todos tus movimientos en CSV (Excel) o todo en JSON.</span></div>
-        <div style="display:flex;gap:8px"><a class="btn btn-ghost btn-sm" download href="/api/transactions/export.csv">${raw(icon('download'))}CSV</a><a class="btn btn-ghost btn-sm" download href="/api/data/export.json">${raw(icon('download'))}JSON</a></div></div>
+      <div class="action-row"><div><b>${householdId ? 'Exportar movimientos del hogar' : 'Exportar movimientos personales'}</b><span>Descarga los movimientos en formato CSV o JSON.</span></div>
+        <div style="display:flex;gap:8px"><a class="btn btn-ghost btn-sm" download href="${api.url('/api/transactions/export.csv', { visibility: householdId ? 'shared' : 'personal', householdId })}">${raw(icon('download'))}CSV</a><a class="btn btn-ghost btn-sm" download href="${api.url('/api/data/export.json', { visibility: householdId ? 'shared' : 'personal', householdId })}">${raw(icon('download'))}JSON</a></div></div>
       ${app.demoEnabled && !app.hasTransactions ? html`<div class="action-row"><div><b>Datos de ejemplo</b><span>Carga una familia y movimientos de muestra para explorar la app.</span></div><button class="btn btn-ghost btn-sm" type="button" id="demo">Cargar ejemplo</button></div>` : ''}
     </section>
     ${canManage ? html`<section class="panel danger-zone"><div class="panel-head"><h2>Zona de peligro</h2></div>
@@ -76,7 +91,7 @@ export async function render({ root }) {
       await api.put('/api/settings', { householdName: form.elements.householdName.value.trim(), currency: form.elements.currency.value, cutoffDay: Number(form.elements.cutoffDay.value), alertPct: Number(form.elements.alertPct.value), antLimit: Number(form.elements.antLimit.value), monthlyBudget: Number(form.elements.monthlyBudget.value) });
       await api.put('/api/categories/budgets', { budgets });
       toast('Cambios guardados');
-      app.period = null; notifyChange(true);
+      resetPeriod(householdId ? 'shared' : 'personal'); notifyChange(true);
     } catch (ex) { setLoading(btn, false); if (!(ex.fields && showFieldErrors(form, ex.fields))) setFormError(form, ex.message); }
   });
 
@@ -92,7 +107,7 @@ export async function render({ root }) {
         confirmText: householdId ? 'Restablecer hogar' : 'Borrar todo',
         action: async (password) => {
           await api.post('/api/data/wipe', { password, ...(householdId ? { householdId } : {}) });
-          toast('Datos borrados'); app.period = null; notifyChange(true);
+          toast('Datos borrados'); resetPeriod(householdId ? 'shared' : 'personal'); notifyChange(true);
         } });
     }
   });

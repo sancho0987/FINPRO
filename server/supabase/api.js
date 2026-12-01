@@ -9,11 +9,11 @@ const { createSupabase } = require('./client');
 const { validate } = require('../middleware/validate');
 const S = require('../validators/schemas');
 const { buildReport, sendReport } = require('../services/reportExport');
+const { defaults: personalDefaults, personalSummary, personalCategory, isPersonalAnt } = require('../services/personalFinance');
 const { registerHouseholdRoutes, requireHousehold, requireCurrentHousehold, householdTarget } = require('./households');
 
 const defaultSettings = { name: 'Mi Familia', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 3000000 };
 const canManage = (req) => ['owner', 'admin'].includes(req.membershipRole);
-const visibilityQuery = S.txQuery.extend({ visibility: z.enum(['shared', 'personal']).optional() });
 const wipeBody = S.auth.confirmPassword.extend(householdTarget.shape);
 const manageMemberBody = S.admin.updateUser.safeExtend(householdTarget.shape);
 const reauthClaims = z.object({ session_id: z.uuid() });
@@ -57,6 +57,46 @@ async function settingsRow(req) {
   if (!req.householdId) return defaultSettings;
   const row = check(await req.supabase.from('households').select('*').eq('id', req.householdId).single(), 'No se pudo cargar la configuración.');
   return row;
+}
+
+const personalSettingsColumns = 'monthly_budget_cents,ant_limit_cents,category_budgets';
+function personalSettingsMissing(error) {
+  if (!error) return false;
+  if (['42P01', 'PGRST205'].includes(error.code)) return /\bpersonal_finance_settings\b/i.test(error.message || '');
+  return ['42703', 'PGRST204'].includes(error.code)
+    && /\b(?:user_id|monthly_budget_cents|ant_limit_cents|category_budgets)\b/i.test(error.message || '');
+}
+const personalSettingsUnavailable = () => new AppError(503, 'DATABASE_MIGRATION_REQUIRED',
+  'Guardar el presupuesto personal requiere la migración de finanzas personales.');
+
+function personalSettingsDto(row) {
+  if (!row) return personalDefaults;
+  const categoryBudgets = new Map();
+  for (const entry of row.category_budgets) {
+    if (typeof entry?.name === 'string' && entry.name.length > 0 && entry.name.length <= 60
+      && Number.isSafeInteger(entry.cents) && entry.cents > 0 && entry.cents <= 99999999999900) {
+      categoryBudgets.set(entry.name, fromCents(entry.cents));
+    }
+  }
+  return {
+    ...personalDefaults, monthlyBudget: fromCents(row.monthly_budget_cents), antLimit: fromCents(row.ant_limit_cents),
+    categoryBudgets: [...categoryBudgets].map(([name, budget]) => ({ name, budget })),
+  };
+}
+
+async function personalSettings(req, { requireStorage = false } = {}) {
+  const result = await req.supabase.from('personal_finance_settings').select(personalSettingsColumns)
+    .eq('user_id', req.user.id).maybeSingle();
+  if (personalSettingsMissing(result.error)) {
+    if (requireStorage) throw personalSettingsUnavailable();
+    return personalDefaults;
+  }
+  return personalSettingsDto(check(result, 'No se pudo cargar tu presupuesto personal.'));
+}
+
+function assertHouseholdScope(req, { householdId } = {}) {
+  if (!req.householdId) throw conflict('Primero crea un hogar o únete a uno desde Familia.');
+  if (householdId && householdId !== req.householdId) throw conflict('Tu hogar activo cambió. Abre la sección de nuevo.');
 }
 
 const settingsDto = (r) => ({
@@ -107,11 +147,21 @@ async function categoriesFor(req, periodStart) {
   }));
 }
 
-async function membersFor(req) {
+async function membersFor(req, { requireAccountProfiles = false } = {}) {
+  const result = await req.supabase.rpc('get_household_assignment_members', { p_household_id: req.householdId });
+  if (!result.error) return result.data;
+  if (result.error.code !== 'PGRST202') return check(result, 'No se pudieron cargar los integrantes del hogar.');
+  if (requireAccountProfiles) throw new AppError(503, 'DATABASE_MIGRATION_REQUIRED',
+    'La base de datos todavía necesita la migración de asignaciones para guardar el movimiento bajo tu cuenta.');
+  // During rollout, keep older profiles available until the RPC exists.
   return check(
     await req.supabase.from('family_members').select('*').eq('household_id', req.householdId).order('created_at'),
     'No se pudieron cargar los miembros.'
   ).map((m) => ({ id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {} }));
+}
+
+function ownPrivateTransactions(req, columns) {
+  return req.supabase.from('transactions').select(columns).is('household_id', null).eq('created_by', req.user.id);
 }
 
 async function readTransactions(req, { from, to, type, categoryId, memberId, q, minAmount, maxAmount, visibility } = {}, columns = '*') {
@@ -119,9 +169,9 @@ async function readTransactions(req, { from, to, type, categoryId, memberId, q, 
   const rows = [];
   const pageSize = 1000;
   for (let offset = 0; ; offset += pageSize) {
-    const source = req.supabase.from('transactions').select(columns);
     let query = (visibility === 'personal'
-      ? source.is('household_id', null).eq('created_by', req.user.id) : source.eq('household_id', req.householdId))
+      ? ownPrivateTransactions(req, columns)
+      : req.supabase.from('transactions').select(columns).eq('household_id', req.householdId))
       .order('date', { ascending: true }).order('id', { ascending: true }).range(offset, offset + pageSize - 1);
     if (from) query = query.gte('date', from);
     if (to) query = query.lte('date', to);
@@ -185,7 +235,7 @@ async function decorateTransactions(req, rows, antLimit) {
   return rows.map((t) => {
     const personal = t.household_id === null;
     const c = personal
-      ? { id: null, name: t.personal_category || 'Sin categoría', emoji: '🔒', color: '#64748b' }
+      ? personalCategory(t.personal_category)
       : cats.get(t.category_id);
     const m = t.family_member_id ? members.get(t.family_member_id) : null;
     return {
@@ -196,22 +246,24 @@ async function decorateTransactions(req, rows, antLimit) {
       canEdit: t.created_by === req.user.id || (!personal && canManage(req)),
       category: c ? { id: c.id, name: c.name, emoji: c.emoji, color: c.color } : null,
       member: m ? { id: m.id, name: m.name, emoji: m.emoji, color: m.color, avatar: m.avatar || {} } : null,
-      isAnt: t.type === 'gasto' && (!!c?.is_ant || (antLimit > 0 && transactionCents(t) < antLimit)),
+      isAnt: personal ? isPersonalAnt(t, antLimit, transactionCents(t))
+        : t.type === 'gasto' && (!!c?.is_ant || (antLimit > 0 && transactionCents(t) < antLimit)),
       createdAt: t.created_at, updatedAt: t.updated_at,
     };
   });
 }
 
-async function exportHouseholdReport(req, res) {
+async function exportReport(req, res) {
   const query = req.valid.query;
-  if (query.householdId && query.householdId !== req.householdId) {
-    throw conflict('Tu hogar activo cambió. Abre la sección de nuevo.');
-  }
-  const cfg = await settingsRow(req);
-  const report = await buildReport(query, { name: cfg.name, cutoffDay: cfg.cutoff_day, currency: cfg.currency, shared: true }, async (filters) => {
-    const rows = await readTransactions(req, { ...filters, visibility: 'shared' }, '*,export_cents:amount_cents::text');
+  const personal = query.visibility === 'personal';
+  if (!personal) assertHouseholdScope(req, query);
+  const cfg = personal ? await personalSettings(req) : settingsDto(await settingsRow(req));
+  const { cutoffDay, currency, antLimit } = cfg;
+  const name = personal ? `Informe personal · ${req.user.name}` : cfg.householdName;
+  const report = await buildReport(query, { name, cutoffDay, currency, shared: !personal, personal }, async (filters) => {
+    const rows = await readTransactions(req, { ...filters, visibility: personal ? 'personal' : 'shared' }, '*,export_cents:amount_cents::text');
     const ordered = sortTransactions(rows, filters.sort, filters.dir);
-    const decorated = await decorateTransactions(req, ordered, cfg.ant_limit_cents);
+    const decorated = await decorateTransactions(req, ordered, toCents(antLimit));
     return decorated.map((item, index) => ({ ...item, cents: BigInt(ordered[index].export_cents) }));
   });
   return sendReport(res, report, query.format);
@@ -239,7 +291,9 @@ async function fallbackPageTransactions(req, cfg, filters, page, limit) {
 }
 
 async function pageTransactions(req, filters = {}) {
-  const cfg = await settingsRow(req);
+  const cfg = filters.visibility === 'personal'
+    ? { ant_limit_cents: toCents((await personalSettings(req)).antLimit) }
+    : await settingsRow(req);
   const page = Number(filters.page) || 1;
   const limit = Number(filters.limit) || 20;
   // The RPC is scoped to shared movements. Personal reads are scoped to the viewer.
@@ -283,13 +337,15 @@ async function pageTransactions(req, filters = {}) {
 }
 
 async function oneTransaction(req, id) {
-  const cfg = await settingsRow(req);
   const query = req.supabase.from('transactions').select('*').eq('id', id);
   const row = check(await (req.householdId
-    ? query.or(`household_id.is.null,household_id.eq.${req.householdId}`)
-    : query.is('household_id', null)).maybeSingle(), 'No se pudo cargar el movimiento.');
+    ? query.or(`and(household_id.is.null,created_by.eq.${req.user.id}),household_id.eq.${req.householdId}`)
+    : query.is('household_id', null).eq('created_by', req.user.id)).maybeSingle(), 'No se pudo cargar el movimiento.');
   if (!row) return null;
-  return (await decorateTransactions(req, [row], cfg.ant_limit_cents))[0];
+  const antLimit = row.household_id === null
+    ? toCents((await personalSettings(req)).antLimit)
+    : (await settingsRow(req)).ant_limit_cents;
+  return (await decorateTransactions(req, [row], antLimit))[0];
 }
 
 async function validateReferences(req, body) {
@@ -358,7 +414,10 @@ async function categoryRows(req, cfg, periodStart) {
 async function summary(req, period) {
   const cfg = await settingsRow(req);
   const p = selectedPeriod(cfg, period.year, period.month);
-  const [rows, data] = await Promise.all([readTransactions(req, { from: p.from, to: p.to }), categoryRows(req, cfg, p.from)]);
+  const [rows, data] = await Promise.all([
+    readTransactions(req, { from: p.from, to: p.to, visibility: 'shared' }),
+    categoryRows(req, cfg, p.from),
+  ]);
   const spent = rows.filter((r) => r.type === 'gasto').reduce((s, r) => s + r.amount_cents, 0);
   const income = rows.filter((r) => r.type === 'ingreso').reduce((s, r) => s + r.amount_cents, 0);
   const catMap = new Map(
@@ -512,8 +571,22 @@ async function bootstrap(req, res) {
 
 function makeRouterHandlers(router, { createSessionClient = createSupabase } = {}) {
   registerHouseholdRoutes(router);
-  router.use(['/settings', '/categories', '/members', '/reports', '/admin', '/data/wipe'], requireHousehold);
+  router.use(['/settings', '/categories', '/members', '/reports/family', '/admin', '/data/wipe'], requireHousehold);
   router.get('/bootstrap', bootstrap);
+  router.get('/personal-finance', async (req, res) => {
+    res.json({ settings: await personalSettings(req, { requireStorage: true }) });
+  });
+  router.put('/personal-finance', validate('body', S.personalFinance), async (req, res) => {
+    const { monthlyBudget, antLimit, categoryBudgets } = req.valid.body;
+    const result = await req.supabase.from('personal_finance_settings').upsert({
+      user_id: req.user.id, monthly_budget_cents: toCents(monthlyBudget), ant_limit_cents: toCents(antLimit),
+      category_budgets: categoryBudgets.filter(({ budget }) => budget > 0).map(({ name, budget }) => ({ name, cents: toCents(budget) })),
+    }, { onConflict: 'user_id' }).select(personalSettingsColumns).single();
+    if (personalSettingsMissing(result.error)) throw personalSettingsUnavailable();
+    const saved = check(result, 'No se pudo guardar tu presupuesto personal.');
+    if (!saved) throw new AppError(502, 'PERSONAL_FINANCE_WRITE', 'No se pudo confirmar el guardado de tu presupuesto personal.');
+    res.json({ settings: personalSettingsDto(saved) });
+  });
   router.get('/auth/me', async (req, res) => res.json({ user: await authMe(req) }));
   router.patch('/auth/me/avatar', validate('body', S.avatar), async (req, res) => {
     const updated = check(
@@ -613,7 +686,22 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     res.json({ ok: true, moved: used });
   });
 
-  router.get('/members', async (req, res) => res.json({ members: await membersFor(req) }));
+  router.get('/members', validate('query', householdTarget.partial()), async (req, res) => {
+    assertHouseholdScope(req, req.valid.query);
+    res.json({ members: await membersFor(req) });
+  });
+  router.put('/members/:id/account', validate('params', z.object({ id: z.uuid() })),
+    validate('body', householdTarget.extend({ accountId: z.uuid() })), requireCurrentHousehold, async (req, res) => {
+      const result = await req.supabase.rpc('link_household_assignment_member', {
+        p_household_id: req.householdId, p_profile_id: req.valid.params.id, p_account_id: req.valid.body.accountId,
+      });
+      switch (result.error?.code) {
+        case 'PGRST202': throw new AppError(503, 'DATABASE_MIGRATION_REQUIRED', 'Vincular integrantes requiere la migración de asignaciones del hogar.');
+        case 'P0002': throw notFound('La cuenta activa o el perfil ya no pertenece a este hogar.');
+        case '23505': throw conflict('La cuenta o el perfil ya tiene un vínculo confirmado.');
+      }
+      res.json({ memberId: check(result, 'No se pudo vincular la cuenta con el perfil.') });
+    });
   router.post('/members', validate('body', S.member), async (req, res) => {
     const b = req.valid.body;
     const m = check(
@@ -666,14 +754,36 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     res.json({ ok: true, keptTransactions: kept });
   });
 
-  router.get('/transactions', validate('query', visibilityQuery), async (req, res) => res.json(await pageTransactions(req, req.valid.query)));
-  router.get('/transactions/export.csv', validate('query', visibilityQuery), async (req, res) => {
-    const cfg = await settingsRow(req); const rows = await readTransactions(req, req.valid.query); const decorated = await decorateTransactions(req, rows, cfg.ant_limit_cents);
+  router.get('/transactions', validate('query', S.financialTxQuery), async (req, res) => {
+    const q = req.valid.query;
+    if (q.visibility === 'shared' || q.householdId) assertHouseholdScope(req, q);
+    res.json(await pageTransactions(req, q));
+  });
+  router.get('/transactions/export.csv', validate('query', S.financialTxQuery), async (req, res) => {
+    const personal = req.valid.query.visibility === 'personal';
+    if (req.valid.query.visibility === 'shared' || req.valid.query.householdId) assertHouseholdScope(req, req.valid.query);
+    const antLimit = personal ? toCents((await personalSettings(req)).antLimit) : (await settingsRow(req)).ant_limit_cents;
+    const rows = await readTransactions(req, req.valid.query);
+    const decorated = await decorateTransactions(req, rows, antLimit);
     const header = ['Fecha', 'Tipo', 'Descripción', 'Categoría', 'Miembro', 'Monto', 'Nota', 'Registrado por', 'Visibilidad'];
     const lines = decorated.map((t) => [t.date, t.type, t.description, t.category?.name, t.member?.name,
       t.amount.toFixed(2), t.note, t.authorName, t.visibility === 'personal' ? 'Personal' : 'Hogar'].map(csvCell).join(','));
     res.setHeader('Content-Type', 'text/csv; charset=utf-8'); res.setHeader('Content-Disposition', 'attachment; filename="finpro-movimientos.csv"');
     res.send('\uFEFF' + [header.join(','), ...lines].join('\r\n'));
+  });
+  router.get('/transactions/personal-categories', async (req, res) => {
+    const categories = new Set();
+    const pageSize = 1000;
+    for (let offset = 0; ; offset += pageSize) {
+      const result = await ownPrivateTransactions(req, 'personal_category').not('personal_category', 'is', null)
+        .order('id').range(offset, offset + pageSize - 1);
+      const rows = check(result, 'No se pudieron cargar las categorías personales.');
+      for (const row of rows) {
+        if (row.personal_category) categories.add(row.personal_category);
+      }
+      if (rows.length < pageSize) break;
+    }
+    res.json({ categories: [...categories].sort((a, b) => a.localeCompare(b, 'es')) });
   });
   router.get('/transactions/:id', async (req, res) => {
     const t = await oneTransaction(req, req.params.id);
@@ -681,11 +791,20 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     res.json({ transaction: t });
   });
   router.post('/transactions', validate('body', S.supabaseTransaction), async (req, res) => {
-    const b = req.valid.body; await validateReferences(req, b);
+    const b = req.valid.body;
+    await validateReferences(req, b);
     const personal = b.visibility === 'personal';
+    let memberId = b.memberId;
+    // Omitted means the account default; null is an explicit "Sin asignar".
+    if (!personal && memberId === undefined) {
+      const members = await membersFor(req, { requireAccountProfiles: true });
+      const ownProfile = members.find((member) => member.accountId === req.user.id && member.assignable);
+      if (!ownProfile) throw conflict('No se encontró tu perfil activo en este hogar. Vuelve a abrir el formulario.');
+      memberId = ownProfile.id;
+    }
     const table = b.type === 'ingreso' ? 'incomes' : 'expenses';
     const row = check(await req.supabase.from(table).insert({ household_id: personal ? null : req.householdId, category_id: b.categoryId || null,
-      family_member_id: b.memberId || null, ...(personal ? { personal_category: b.personalCategory || null } : {}),
+      family_member_id: memberId ?? null, ...(personal ? { personal_category: b.personalCategory || null } : {}),
       created_by: req.user.id, amount_cents: toCents(b.amount), description: b.description, note: b.note || '', occurred_on: b.date }).select('id').single(), 'No se pudo crear el movimiento.');
     res.status(201).json({ transaction: await oneTransaction(req, row.id) });
   });
@@ -710,9 +829,22 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     res.json({ ok: true });
   });
 
-  router.get('/reports/summary', validate('query', S.periodQuery), async (req, res) => res.json(await summary(req, req.valid.query)));
-  router.get('/reports/export', validate('query', S.reportExportQuery), exportHouseholdReport);
-  router.get('/reports/family', validate('query', S.periodQuery), async (req, res) => {
+  router.get('/reports/summary', validate('query', S.financialPeriodQuery), async (req, res) => {
+    const q = req.valid.query;
+    if (q.visibility === 'personal') {
+      const period = getPeriod(q.year, q.month, personalDefaults.cutoffDay);
+      const [rows, settings] = await Promise.all([
+        readTransactions(req, { from: period.from, to: period.to, visibility: 'personal' }, 'type,date,amount_cents,personal_category'),
+        personalSettings(req),
+      ]);
+      return res.json(personalSummary(period, q.today || todayStr(), rows, settings));
+    }
+    assertHouseholdScope(req, q);
+    res.json(await summary(req, q));
+  });
+  router.get('/reports/export', validate('query', S.reportExportQuery), exportReport);
+  router.get('/reports/family', validate('query', S.periodQuery.extend(householdTarget.partial().shape)), async (req, res) => {
+    assertHouseholdScope(req, req.valid.query);
     const { year, month } = req.valid.query;
     const period = selectedPeriod(await settingsRow(req), year, month);
     const rows = await readTransactions(req, { from: period.from, to: period.to, visibility: 'shared' },
@@ -720,39 +852,38 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     res.json({ period, movements: rows.map((row) => ({
       id: row.id, type: row.type, cents: row.amount_cents, description: row.description, date: row.date,
       categoryId: row.category_id, memberId: row.family_member_id, authorId: row.created_by, authorName: row.creator_name,
+      canDelete: row.type === 'gasto' && (row.created_by === req.user.id || canManage(req)),
     })) });
   });
-  router.get('/reports/monthly', validate('query', S.periodQuery), async (req, res) => {
+  router.get('/reports/monthly', validate('query', S.financialPeriodQuery), async (req, res) => {
     const q = req.valid.query;
-    const cfg = await settingsRow(req);
-    const first = shiftPeriod(q.year, q.month, 1 - q.months, cfg.cutoff_day);
-    const last = getPeriod(q.year, q.month, cfg.cutoff_day);
-    const rows = await readTransactions(req, { from: first.from, to: last.to });
-    const out = [];
-    for (let i = q.months - 1; i >= 0; i--) {
-      const p = shiftPeriod(q.year, q.month, -i, cfg.cutoff_day);
-      const part = rows.filter((r) => r.date >= p.from && r.date <= p.to);
-      out.push({
-        year: p.year,
-        month: p.month,
-        from: p.from,
-        to: p.to,
-        spent: fromCents(part.filter((r) => r.type === 'gasto').reduce((s, r) => s + r.amount_cents, 0)),
-        income: fromCents(part.filter((r) => r.type === 'ingreso').reduce((s, r) => s + r.amount_cents, 0)),
-      });
+    const personal = q.visibility === 'personal';
+    if (!personal) assertHouseholdScope(req, q);
+    const cutoff = personal ? personalDefaults.cutoffDay : (await settingsRow(req)).cutoff_day;
+    const periods = Array.from({ length: q.months }, (_, i) => ({
+      ...shiftPeriod(q.year, q.month, i + 1 - q.months, cutoff), spent: 0, income: 0,
+    }));
+    const rows = await readTransactions(req, { from: periods[0].from, to: periods.at(-1).to, visibility: q.visibility }, 'date,type,amount_cents');
+    for (const row of rows) {
+      const period = periods.find(({ from, to }) => from <= row.date && row.date <= to);
+      if (period) period[row.type === 'ingreso' ? 'income' : 'spent'] += Number(row.amount_cents);
     }
-    res.json({ months: out });
+    res.json({ months: periods.map((p) => ({ ...p, spent: fromCents(p.spent), income: fromCents(p.income) })) });
   });
 
-  router.get('/data/export.json', async (req, res) => {
-    const cfg = await settingsRow(req); const p = currentPeriod(cfg.cutoff_day);
-    const [categories, members, shared, personal, user] = await Promise.all([
-      req.householdId ? categoriesFor(req, p.from) : [], req.householdId ? membersFor(req) : [],
-      readTransactions(req), readTransactions(req, { visibility: 'personal' }), authMe(req),
+  router.get('/data/export.json', validate('query', S.financialScope), async (req, res) => {
+    const { visibility = 'personal' } = req.valid.query;
+    const personal = visibility === 'personal';
+    if (!personal) assertHouseholdScope(req, req.valid.query);
+    const cfg = personal ? await personalSettings(req) : settingsDto(await settingsRow(req));
+    const [categories, members, rows, user] = await Promise.all([
+      personal ? [] : categoriesFor(req, currentPeriod(cfg.cutoffDay).from), personal ? [] : membersFor(req),
+      readTransactions(req, { visibility }), authMe(req),
     ]);
-    const decorated = await decorateTransactions(req, [...shared, ...personal], 0);
-    res.setHeader('Content-Disposition', 'attachment; filename="finpro-datos.json"');
-    res.json({ exportedAt: new Date().toISOString(), user: { name: user.name, email: user.email, avatar: user.avatar }, settings: settingsDto(cfg), categories, members,
+    const decorated = await decorateTransactions(req, rows, toCents(cfg.antLimit));
+    res.attachment(personal ? 'finpro-datos-personales.json' : 'finpro-datos-hogar.json');
+    res.json({ exportedAt: new Date().toISOString(), user: { name: user.name, email: user.email, avatar: user.avatar }, settings: cfg,
+      ...(personal ? {} : { categories, members }), visibility,
       transactions: decorated.map((t) => ({ id: t.id, type: t.type, amount: t.amount, description: t.description, note: t.note,
         date: t.date, category: t.category?.name, member: t.member?.name || null, visibility: t.visibility, authorName: t.authorName })) });
   });

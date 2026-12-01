@@ -1,5 +1,7 @@
 import { draw, tooltip } from '../charts.js';
-import { $, cap, fmtDate, html, money, moneyCompact, monthName, setHtml } from '../utils.js';
+import { $, cap, fmtDate, html, money, moneyCompact, monthName, raw, setHtml } from '../utils.js';
+import { icon } from '../icons.js';
+import { deleteTx } from '../forms.js';
 import { selectPeriod } from '../store.js';
 import { calculateFamily, familyPeople } from './family-data.mjs';
 
@@ -18,6 +20,7 @@ export function mountFamilyDashboard(panel, { period, movements, members, catego
     if (!tags.has(id)) tags.set(id, { name: 'Sin categoría' });
   }
   let page = 1;
+  let confirmingDelete = false;
 
   setHtml(panel, html`
     <section class="panel family-filter-panel" aria-labelledby="family-dashboard-title">
@@ -45,31 +48,36 @@ export function mountFamilyDashboard(panel, { period, movements, members, catego
   const form = $('form', panel);
   const output = $('[data-family-results]', panel);
 
-  function paintHistory(expenses) {
-    const pages = Math.max(1, Math.ceil(expenses.length / pageSize));
-    const visible = expenses.slice((page - 1) * pageSize, page * pageSize);
-    setHtml($('[data-family-history]', output), expenses.length ? html`
-      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla de gastos familiares">
+  function paintHistory(history) {
+    const pages = Math.max(1, Math.ceil(history.length / pageSize));
+    const visible = history.slice((page - 1) * pageSize, page * pageSize);
+    const showActions = history.some((movement) => movement.canDelete);
+    setHtml($('[data-family-history]', output), history.length ? html`
+      <div class="table-wrap" tabindex="0" role="region" aria-label="Tabla de movimientos familiares">
         <table class="table family-table">
           <thead><tr><th scope="col">Descripción</th><th scope="col">Categoría</th><th scope="col" class="r">Valor</th>
-            <th scope="col">Fecha</th><th scope="col">Registrado por</th></tr></thead>
+            <th scope="col">Fecha</th><th scope="col">Registrado por</th>${showActions ? html`<th scope="col" class="r">Acciones</th>` : ''}</tr></thead>
           <tbody>${visible.map((movement) => html`<tr>
             <td>${movement.description}</td>
             <td>${tags.get(movement.categoryId)?.name ?? 'Sin categoría'}</td>
-            <td class="r mono">${amount(movement.cents)}</td>
+            <td class="r mono ${movement.type === 'ingreso' ? 'pos' : 'neg'}">${movement.type === 'ingreso' ? '+' : '−'}${amount(movement.cents)}</td>
             <td><time datetime="${movement.date}">${fullDate(movement.date)}</time></td>
             <td>${movement.authorName || 'Autor sin identificar'}</td>
+            ${showActions ? html`<td class="r">${movement.canDelete ? html`
+              <button class="btn btn-icon danger" type="button" data-family-delete="${movement.id}" aria-label="Borrar gasto: ${movement.description}">
+                ${raw(icon('trash'))}
+              </button>` : ''}</td>` : ''}
           </tr>`)}</tbody>
         </table>
       </div>
-      ${pages > 1 ? html`<div class="pager"><span>Página ${page} de ${pages} · ${expenses.length} gastos</span>
+      ${pages > 1 ? html`<div class="pager"><span>Página ${page} de ${pages} · ${history.length} movimientos</span>
         <div class="btns"><button class="btn btn-ghost btn-sm" type="button" data-family-page="-1" ${page === 1 ? 'disabled' : ''}>Anterior</button>
           <button class="btn btn-ghost btn-sm" type="button" data-family-page="1" ${page === pages ? 'disabled' : ''}>Siguiente</button></div>
       </div>` : ''}`
-      : html`<div class="empty"><p>No hay gastos para estos filtros.</p></div>`);
+      : html`<div class="empty"><p>No hay movimientos para estos filtros.</p></div>`);
   }
 
-  let expenses = [];
+  let history = [];
   const breakdown = (entries, color) => html`<ul class="family-breakdown">
     ${entries.map((entry) => html`<li><span><i class="dot" style="--c:${color ?? entry.color}" aria-hidden="true"></i>${entry.name}</span>
       <b>${amount(entry.cents)}</b><small>${share(entry.share)}</small></li>`)}
@@ -78,7 +86,7 @@ export function mountFamilyDashboard(panel, { period, movements, members, catego
     const data = calculateFamily(movements, people, tags, {
       member: form.elements.member.value, category: form.elements.category.value, byAuthor,
     });
-    expenses = data.expenses;
+    history = data.history;
     setHtml(output, html`
       <dl class="kpis family-kpis" aria-label="Totales familiares" aria-live="polite">
         <div class="kpi"><dt>Gastos del hogar</dt><dd>${amount(data.spent)}</dd></div>
@@ -100,7 +108,7 @@ export function mountFamilyDashboard(panel, { period, movements, members, catego
       </div>
       <section class="panel"><div class="panel-head"><h2>Historial familiar</h2></div><div data-family-history></div></section>
     `);
-    paintHistory(expenses);
+    paintHistory(history);
     draw('family-author-chart', (p) => ({
       type: 'bar',
       data: { labels: data.members.map((entry) => entry.name),
@@ -124,7 +132,7 @@ export function mountFamilyDashboard(panel, { period, movements, members, catego
 
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    if (form.reportValidity()) selectPeriod(form.elements.year.valueAsNumber, Number(form.elements.month.value));
+    if (form.reportValidity()) selectPeriod('shared', form.elements.year.valueAsNumber, Number(form.elements.month.value));
   });
   form.addEventListener('change', (event) => {
     if (event.target.name === 'month' || event.target.name === 'year') return form.requestSubmit();
@@ -133,11 +141,24 @@ export function mountFamilyDashboard(panel, { period, movements, members, catego
     page = 1;
     paint();
   });
-  output.addEventListener('click', (event) => {
+  output.addEventListener('click', async (event) => {
+    const remove = event.target.closest('[data-family-delete]');
+    if (remove) {
+      if (confirmingDelete) return;
+      const expense = history.find((movement) => String(movement.id) === remove.dataset.familyDelete && movement.canDelete);
+      if (!expense) return;
+      confirmingDelete = true;
+      try {
+        await deleteTx({ ...expense, visibility: 'shared', amount: expense.cents / 100 });
+      } finally {
+        confirmingDelete = false;
+      }
+      return;
+    }
     const button = event.target.closest('[data-family-page]');
     if (!button) return;
     page += Number(button.dataset.familyPage);
-    paintHistory(expenses);
+    paintHistory(history);
     ($(`[data-family-page="${button.dataset.familyPage}"]:enabled`, output) ?? $('[data-family-page]:enabled', output))?.focus();
   });
   paint();

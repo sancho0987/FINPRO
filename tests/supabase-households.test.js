@@ -156,7 +156,7 @@ test('shared totals exclude the viewer’s private rows and people without a hom
     req.user = { id: 'account', email: 'test@example.test' };
     req.supabase = {
       rpc: async (name) => {
-        assert.equal(name, 'get_transactions_page');
+        assert.ok(['get_transactions_page', 'get_household_assignment_members'].includes(name));
         return { error: { code: 'PGRST202', message: 'get_transactions_page is missing from the schema cache' } };
       },
       from(table) {
@@ -201,10 +201,11 @@ test('shared totals exclude the viewer’s private rows and people without a hom
   const summary = await client.get('/reports/summary').query({ year: 2026, month: 10 }).expect(200);
   assert.equal(summary.body.spent, 10);
   assert.equal(summary.body.txCount, 1);
-  const family = await client.get('/reports/family').query({ year: 2026, month: 10, householdId: 'foreign-home' }).expect(200);
+  await client.get('/reports/family').query({ year: 2026, month: 10, householdId: '8bc467e2-e337-4d29-b882-71886b99dcd9' }).expect(409);
+  const family = await client.get('/reports/family').query({ year: 2026, month: 10 }).expect(200);
   assert.deepEqual(family.body.movements, [{
     id: 'shared', type: 'gasto', cents: 1000, description: 'Compra familiar', date,
-    categoryId: category, authorId: 'other', authorName: 'Otra persona',
+    categoryId: category, authorId: 'other', authorName: 'Otra persona', canDelete: false,
   }]);
   assert.deepEqual(family.body.period, { from: '2026-11-01', to: '2026-11-30', year: 2026, month: 10 });
   await client.get('/reports/family').set('X-No-Household', '1').query({ year: 2026, month: 10 }).expect(409);
@@ -215,15 +216,25 @@ test('shared totals exclude the viewer’s private rows and people without a hom
   assert.equal(bootstrap.body.sharedHouseholds, true);
   assert.equal(bootstrap.body.personalMovements, true);
   await client.get('/reports/summary').set('X-No-Household', '1').query({ year: 2026, month: 10 }).expect(409);
+  const privateSummary = await client.get('/reports/summary').set('X-No-Household', '1')
+    .query({ year: 2026, month: 10, visibility: 'personal' }).expect(200);
+  assert.equal(privateSummary.body.spent, 50);
+  assert.equal(privateSummary.body.txCount, 1);
+  assert.equal(privateSummary.body.antTotal, 50);
+  assert.deepEqual(privateSummary.body.byCategory.map((row) => row.name), ['Personal']);
   const csv = await client.get('/transactions/export.csv').expect(200);
   assert.match(csv.text, /Compra familiar/);
   assert.doesNotMatch(csv.text, /Compra privada/);
   const legacyBootstrap = await client.get('/bootstrap').set('X-Legacy-Schema', '1').expect(200);
   assert.equal(legacyBootstrap.body.personalMovements, false);
   assert.equal(legacyBootstrap.body.hasTransactions, true);
-  await client.post('/transactions').set('X-Legacy-Schema', '1')
-    .send({ type: 'gasto', categoryId: category, amount: 15, description: 'Compra en esquema anterior', note: '', date }).expect(201);
+  const legacyExpense = { type: 'gasto', categoryId: category, amount: 15, description: 'Compra en esquema anterior', note: '', date };
+  const unavailable = await client.post('/transactions').set('X-Legacy-Schema', '1').send(legacyExpense).expect(503);
+  assert.equal(unavailable.body.error.code, 'DATABASE_MIGRATION_REQUIRED');
+  assert.equal(inserted, undefined);
+  await client.post('/transactions').set('X-Legacy-Schema', '1').send({ ...legacyExpense, memberId: null }).expect(201);
   assert.equal(inserted.household_id, 'home');
+  assert.equal(inserted.family_member_id, null);
   assert.equal(Object.hasOwn(inserted, 'personal_category'), false);
 });
 

@@ -27,6 +27,9 @@ export async function render({ root }) {
     </div>
     <section class="panel mb"><div class="panel-head"><h2>Sesiones</h2></div>
       <div class="action-row"><div><b>Cerrar sesión en otros dispositivos</b><span>Termina todas las sesiones abiertas excepto esta.</span></div><button class="btn btn-ghost btn-sm" type="button" id="others">Cerrar otras sesiones</button></div></section>
+    ${app.sharedHouseholds ? html`<section class="panel mb"><div class="panel-head"><h2>Datos financieros personales</h2></div>
+      <div class="action-row"><span>Exporta tus movimientos y presupuestos personales.</span>
+        <a class="btn btn-ghost btn-sm" href="/api/data/export.json?visibility=personal" download>Descargar JSON</a></div></section>` : ''}
     <section class="panel danger-zone"><div class="panel-head"><h2>Zona de peligro</h2></div>
       <div class="action-row"><div><b>Eliminar mi cuenta</b><span>Borra tu cuenta y todos tus datos de forma permanente.</span></div><button class="btn btn-danger" type="button" id="del-acc">Eliminar cuenta</button></div></section>`);
 
