@@ -1,6 +1,7 @@
 const { test, expect } = require('@playwright/test');
 
 const password = 'Clave1234';
+const today = new Date().toISOString().slice(0, 10);
 
 async function register(page, testInfo) {
   const email = `e2e-${testInfo.project.name}-${Date.now()}@example.test`;
@@ -46,7 +47,7 @@ test('registro, presupuesto y movimientos funcionan de punta a punta', async ({ 
   const modal = page.getByRole('dialog', { name: 'Movimiento' });
   await modal.locator('input[name="amount"]').fill('25000');
   await modal.locator('input[name="description"]').fill('Mercado E2E');
-  await modal.locator('input[name="date"]').fill('2026-11-28');
+  await modal.locator('input[name="date"]').fill(today);
   await modal.locator('select[name="categoryId"]').selectOption({ index: 1 });
   await modal.getByRole('button', { name: 'Guardar movimiento' }).click();
   await expect(modal).toBeHidden();
