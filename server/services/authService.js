@@ -70,7 +70,7 @@ async function forgotPassword(email) {
   if (!u || !u.is_active) return; // respuesta idéntica para no revelar si existe
   const token = randomToken(32);
   resets.create(u.id, token, config.resetTokenMinutes);
-  const link = `${config.appUrl}/reset.html?token=${encodeURIComponent(token)}`;
+  const link = `${config.appUrl}/reset?token=${encodeURIComponent(token)}`;
   try {
     await mail.sendPasswordReset(u, link);
   } catch (e) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { assignmentTotals, calculateFamily, familyPeople } from '../public/js/pages/family-data.mjs';
+import { assignmentTotals, calculateFamily, familyPeople } from '../client/src/legacy/pages/family-data.mjs';
 
 const food = { id: 'food', name: 'Alimentación', color: '#4fd1a5' };
 const travel = { id: 'travel', name: 'Transporte', color: '#6b9fff' };

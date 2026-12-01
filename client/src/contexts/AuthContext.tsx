@@ -6,7 +6,7 @@ import type { Bootstrap, Category, Member, Period, Settings, User } from '../typ
 
 type AuthState = {
   loading: boolean; user: User | null; settings: Settings | null; categories: Category[]; members: Member[];
-  householdRole: string | null; hasTransactions: boolean; demoEnabled: boolean; period: Period | null;
+  householdRole: string | null; householdId: string | null; sharedHouseholds: boolean; hasTransactions: boolean; demoEnabled: boolean; period: Period | null;
   refresh: () => Promise<void>; setPeriod: (period: Period) => void;
 };
 const AuthContext = createContext<AuthState | null>(null);
@@ -36,7 +36,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   useEffect(() => setUnauthorizedHandler(() => { setData(null); setLoading(false); }), []);
   const value = useMemo<AuthState>(() => ({
     loading, user: data?.user ?? null, settings: data?.settings ?? null, categories: data?.categories ?? [], members: data?.members ?? [],
-    householdRole: data?.householdRole ?? null, hasTransactions: data?.hasTransactions ?? false, demoEnabled: data?.demoEnabled !== false, period, refresh, setPeriod,
+    householdRole: data?.householdRole ?? null, householdId: data?.householdId ?? null, sharedHouseholds: data?.sharedHouseholds === true, hasTransactions: data?.hasTransactions ?? false, demoEnabled: data?.demoEnabled !== false, period, refresh, setPeriod,
   }), [loading, data, period, refresh]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

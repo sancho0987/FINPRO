@@ -8,10 +8,10 @@ const { newUser, categoryId } = require('./helpers');
 
 async function loadAvatarModules() {
   const moduleUrl = (source) => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
-  const catalog = moduleUrl(readFileSync('public/js/components/avatar-catalog.js', 'utf8'));
-  const utils = moduleUrl(readFileSync('public/js/utils.js', 'utf8'));
-  const portrait = moduleUrl(readFileSync('public/js/components/avatar-portrait.js', 'utf8'));
-  const renderer = moduleUrl(readFileSync('public/js/components/avatar.js', 'utf8')
+  const catalog = moduleUrl(readFileSync('client/src/legacy/components/avatar-catalog.js', 'utf8'));
+  const utils = moduleUrl(readFileSync('client/src/legacy/utils.js', 'utf8'));
+  const portrait = moduleUrl(readFileSync('client/src/legacy/components/avatar-portrait.js', 'utf8'));
+  const renderer = moduleUrl(readFileSync('client/src/legacy/components/avatar.js', 'utf8')
     .replace("'../utils.js'", JSON.stringify(utils))
     .replace("'./avatar-portrait.js'", JSON.stringify(portrait))
     .replace("'./avatar-catalog.js'", JSON.stringify(catalog)));
@@ -110,13 +110,13 @@ describe('Avatares personalizados', () => {
       });
       assert.equal(new Set(variants).size, options.length, `cada valor de ${key} modifica el retrato`);
     }
-    for (const file of ['public/js/pages/familia.js', 'public/js/pages/perfil.js', 'public/js/pages/usuarios.js', 'public/js/components/tx.js', 'public/js/pages/gastos.js']) {
+    for (const file of ['client/src/legacy/pages/familia.js', 'client/src/legacy/pages/perfil.js', 'client/src/legacy/pages/usuarios.js', 'client/src/legacy/components/tx.js', 'client/src/legacy/pages/gastos.js']) {
       assert.match(readFileSync(file, 'utf8'), /avatarMarkup/);
     }
   });
 
   test('todo el catálogo de personajes usa atlas raster originales de alta resolución', () => {
-    const catalog = readFileSync('public/js/components/avatar-catalog.js', 'utf8');
+    const catalog = readFileSync('client/src/legacy/components/avatar-catalog.js', 'utf8');
     const characterSource = catalog.split('export const AVATAR_CATEGORIES')[0];
     const ids = [...characterSource.matchAll(/\{ id: '([a-z0-9-]+)', name:/g)].map((match) => match[1]);
     const artworkSource = catalog.split('export const AVATAR_ARTWORKS = Object.freeze({')[1].split('});')[0];
@@ -135,14 +135,14 @@ describe('Avatares personalizados', () => {
     }
     const sources = [...new Set(mapped.map((match) => match[2]))];
     for (const source of sources) {
-      const asset = readFileSync(`public${source}`);
+      const asset = readFileSync(`client/public${source}`);
       assert.equal(asset.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${source} es un PNG válido`);
       const entry = mapped.find((match) => match[2] === source);
       assert.ok(asset.readUInt32BE(16) >= 1100 && asset.readUInt32BE(20) >= 1100, `${source} conserva alta resolución`);
       assert.equal(asset.readUInt32BE(16), Number(entry[3]), `${source} declara su anchura real`);
       assert.equal(asset.readUInt32BE(20), Number(entry[4]), `${source} declara su altura real`);
     }
-    const renderer = readFileSync('public/js/components/avatar.js', 'utf8');
+    const renderer = readFileSync('client/src/legacy/components/avatar.js', 'utf8');
     assert.match(renderer, /AVATAR_ARTWORKS\[a\.character\]/);
     assert.match(renderer, /illustratedPortraitMarkup\(artwork\)/);
     assert.match(renderer, /AVATAR_CHARACTER_ANCHORS\[a\.character\]/);
@@ -150,7 +150,7 @@ describe('Avatares personalizados', () => {
   });
 
   test('el catálogo trae más de 40 personajes originales repartidos en seis categorías', () => {
-    const catalog = readFileSync('public/js/components/avatar-catalog.js', 'utf8');
+    const catalog = readFileSync('client/src/legacy/components/avatar-catalog.js', 'utf8');
     const characterSource = catalog.split('export const AVATAR_CATEGORIES')[0];
     const ids = [...characterSource.matchAll(/\{ id: '([a-z0-9-]+)', name:/g)].map((match) => match[1]);
     const kinds = [...characterSource.matchAll(/kind: '([a-z0-9-]+)'/g)].map((match) => match[1]);
@@ -158,7 +158,7 @@ describe('Avatares personalizados', () => {
     assert.equal(new Set(ids).size, ids.length, 'los identificadores del catálogo son únicos');
     assert.ok(new Set(kinds).size >= 18, 'las siluetas incluyen animales, humanos, fantasía y personajes temáticos');
     for (const category of ['popular', 'human', 'animal', 'fantasy', 'fun', 'special']) assert.match(catalog, new RegExp(`category: '${category}'`));
-    const editor = readFileSync('public/js/components/avatar-editor.js', 'utf8');
+    const editor = readFileSync('client/src/legacy/components/avatar-editor.js', 'utf8');
     assert.match(editor, /avatar-studio-tabs/);
     assert.match(editor, /data-avatar-preset/);
     assert.match(editor, /preset\.id === draft\.character/);
@@ -169,7 +169,7 @@ describe('Avatares personalizados', () => {
   });
 
   test('las tarjetas conservan borrar, mover avatar y editar datos sin el lápiz', () => {
-    const family = readFileSync('public/js/pages/familia.js', 'utf8');
+    const family = readFileSync('client/src/legacy/pages/familia.js', 'utf8');
     const cardActions = family.match(/<div class="m-actions">([\s\S]*?)<\/div>/)?.[1] || '';
     assert.match(cardActions, /data-del=/);
     assert.doesNotMatch(cardActions, /data-edit=|icon\('edit'\)/);
@@ -213,8 +213,8 @@ describe('Avatares personalizados', () => {
   });
 
   test('el editor ofrece pocos accesorios compatibles y evita controles de catálogo innecesarios', () => {
-    const catalog = readFileSync('public/js/components/avatar-catalog.js', 'utf8');
-    const editor = readFileSync('public/js/components/avatar-editor.js', 'utf8');
+    const catalog = readFileSync('client/src/legacy/components/avatar-catalog.js', 'utf8');
+    const editor = readFileSync('client/src/legacy/components/avatar-editor.js', 'utf8');
     const accessories = [...catalog.matchAll(/^ {2}\{ id: '([a-z0-9-]+)', name: '[^']+', category: '[^']+', slot:/gm)].map((item) => item[1]);
     assert.ok(accessories.length >= 100, `hay ${accessories.length} accesorios detallados`);
     assert.equal(new Set(accessories).size, accessories.length, 'los accesorios tienen identificadores únicos');
@@ -234,7 +234,7 @@ describe('Avatares personalizados', () => {
     assert.match(catalog, /Math\.min\(item\.scale \?\? 1, 0\.78\)/);
     assert.match(catalog, /rotation: item\.rotation/);
     assert.match(catalog, /layer: SLOT_RENDER_LAYERS\[item\.slot\] \?\? RENDER_LAYERS/);
-    const avatar = readFileSync('public/js/components/avatar.js', 'utf8');
+    const avatar = readFileSync('client/src/legacy/components/avatar.js', 'utf8');
     assert.match(avatar, /data-anchor="\$\{item\.anchorKey\}"/);
     assert.match(avatar, /export function avatarAccessoryMarkup/);
     assert.match(avatar, /compatibleAccessories/);
@@ -242,8 +242,8 @@ describe('Avatares personalizados', () => {
   });
 
   test('el editor presenta un catálogo reducido y conserva el catálogo legado para avatares guardados', () => {
-    const catalog = readFileSync('public/js/components/avatar-catalog.js', 'utf8');
-    const editor = readFileSync('public/js/components/avatar-editor.js', 'utf8');
+    const catalog = readFileSync('client/src/legacy/components/avatar-catalog.js', 'utf8');
+    const editor = readFileSync('client/src/legacy/components/avatar-editor.js', 'utf8');
     const curated = catalog.match(/export const AVATAR_ACCESSORY_CATALOG_IDS = \[([\s\S]*?)\];/)?.[1] || '';
     const visibleIds = [...curated.matchAll(/'([a-z0-9-]+)'/g)].map((match) => match[1]);
     assert.equal(visibleIds.length, 7, `se muestran ${visibleIds.length} accesorios seleccionados`);

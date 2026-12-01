@@ -157,7 +157,7 @@ async function logout(req, res) {
 }
 
 async function forgot(req, res) {
-  const redirectTo = `${config.appUrl}/reset.html`;
+  const redirectTo = `${config.appUrl}/reset`;
   await authRequest(`/recover?redirect_to=${encodeURIComponent(redirectTo)}`, { body: { email: req.valid.body.email } });
   res.json({ ok: true, message: 'Si el correo está registrado, te enviamos un enlace para restablecer tu contraseña.' });
 }

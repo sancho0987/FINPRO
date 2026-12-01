@@ -22,7 +22,7 @@ async function logout(page) {
 }
 
 async function login(page, email, loginPassword = password) {
-  await page.goto('/login.html');
+  await page.goto('/login');
   await page.locator('#email').fill(email);
   await page.locator('#password').fill(loginPassword);
   await page.getByRole('button', { name: 'Iniciar sesión' }).click();

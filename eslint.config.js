@@ -29,7 +29,7 @@ module.exports = [
     languageOptions: { globals: { window: 'readonly', document: 'readonly', getComputedStyle: 'readonly', MouseEvent: 'readonly' } },
   },
   {
-    files: ['public/**/*.{js,mjs}', 'client/public/**/*.js'],
+    files: ['client/src/legacy/**/*.{js,mjs}', 'client/public/**/*.js'],
     languageOptions: { globals: { ...globals.browser, Chart: 'readonly' } },
   },
 ];

@@ -1,7 +1,7 @@
 'use strict';
 const { fromCents } = require('../utils/money');
 const { addDays } = require('../utils/period');
-const { personalCategory } = require('../../public/js/personal-categories.mjs');
+const { personalCategory } = require('../constants/personalCategories');
 
 const defaults = {
   currency: 'COP', cutoffDay: 1, alertPct: 80, monthlyBudget: 0, antLimit: 30000, categoryBudgets: [],

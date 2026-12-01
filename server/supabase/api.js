@@ -1001,7 +1001,7 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     if (!['owner', 'admin'].includes(req.membershipRole)) return failRls(res);
     const profile = check(await req.supabase.from('profiles').select('email').eq('id', req.params.id).maybeSingle());
     if (!profile?.email) throw notFound('No se encontró el correo de ese usuario.');
-    await authRequest(`/recover?redirect_to=${encodeURIComponent(`${require('../config').appUrl}/reset.html`)}`, { body: { email: profile.email } });
+    await authRequest(`/recover?redirect_to=${encodeURIComponent(`${require('../config').appUrl}/reset`)}`, { body: { email: profile.email } });
     res.json({ ok: true, message: `Se envió el enlace de recuperación a ${profile.email}.` });
   });
 }

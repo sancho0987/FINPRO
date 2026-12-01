@@ -5,7 +5,7 @@ const cookieParser = require('cookie-parser');
 const config = require('./config');
 const { getDb } = require('./db');
 const { helmetMw, csrfGuard, apiLimiter } = require('./middleware/security');
-const { pageAuth, redirectIfLoggedIn } = require('./middleware/auth');
+const { pageAuth } = require('./middleware/auth');
 const { notFoundApi, errorHandler } = require('./middleware/errors');
 const { requestContext } = require('./middleware/requestContext');
 const sessions = require('./models/sessions');
@@ -39,26 +39,30 @@ function createApp() {
   app.use('/vendor/fonts/sora', express.static(path.join(nm, '@fontsource', 'sora'), { index: false, maxAge: '30d' }));
   app.use('/vendor/fonts/dm-mono', express.static(path.join(nm, '@fontsource', 'dm-mono'), { index: false, maxAge: '30d' }));
 
-  // ── Páginas ──
-  const page = (name) => (_req, res) => res.sendFile(path.join(config.publicDir, name));
-  app.get('/', (req, res) => res.redirect('/app'));
+  // ── Cliente React ──
+  // Vite writes the only browser application to client/dist. Static OAuth is
+  // kept as a small token-safe handoff page inside client/public.
+  const clientIndex = path.join(config.clientDistDir, 'index.html');
+  app.get('/', (_req, res) => res.redirect('/dashboard'));
   app.get('/app', pageAuth(), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.sendFile(path.join(config.publicDir, 'app.html'));
+    res.sendFile(clientIndex);
   });
-  app.get(['/login', '/login.html'], redirectIfLoggedIn, page('login.html'));
-  app.get(['/register', '/register.html'], redirectIfLoggedIn, page('register.html'));
-  app.get(['/forgot', '/forgot.html'], page('forgot.html'));
-  app.get(['/reset', '/reset.html'], page('reset.html'));
+  for (const [legacy, canonical] of [['/login.html', '/login'], ['/register.html', '/register'], ['/forgot.html', '/forgot'], ['/reset.html', '/reset']]) {
+    app.get(legacy, (_req, res) => res.redirect(308, canonical));
+  }
   app.get('/oauth-callback.html', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.sendFile(path.join(config.publicDir, 'oauth-callback.html'));
+    res.sendFile(path.join(config.clientDistDir, 'oauth-callback.html'));
   });
 
-  app.use(express.static(config.publicDir, { index: false, maxAge: config.isProd ? '1h' : 0, extensions: ['html'] }));
-
-  app.use((req, res) => res.status(404).sendFile(path.join(config.publicDir, '404.html')));
+  app.use(express.static(config.clientDistDir, { index: false, maxAge: config.isProd ? '1h' : 0 }));
+  app.use((req, res, next) => {
+    if (!['GET', 'HEAD'].includes(req.method)) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(clientIndex);
+  });
   app.use(errorHandler);
   return app;
 }

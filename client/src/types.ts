@@ -17,6 +17,12 @@ export interface Settings {
   monthlyBudget: number;
 }
 
+export interface PersonalFinanceSettings {
+  monthlyBudget: number;
+  antLimit: number;
+  categoryBudgets: Array<{ name: string; budget: number }>;
+}
+
 export interface Category {
   id: string;
   name: string;
@@ -62,6 +68,7 @@ export interface Bootstrap {
   members: Member[];
   householdId?: string | null;
   householdRole?: string | null;
+  sharedHouseholds?: boolean;
   hasTransactions: boolean;
   demoEnabled?: boolean;
 }
