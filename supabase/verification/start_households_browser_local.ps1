@@ -92,7 +92,7 @@ create function public.finpro_fixture_version() returns text language sql stable
   select 'disposable-postgresql-' || current_setting('server_version')
 $f$;
 '@
-  $personalMigration = '202611300001_personal_finance.sql'
+  $personalMigration = '202611300002_personal_finance.sql'
   $migrations=Get-ChildItem -LiteralPath 'supabase/migrations' -Filter '*.sql' | Sort-Object Name
   foreach ($migration in $migrations) {
     if ($migration.Name -ge $personalMigration) { break }
@@ -143,7 +143,7 @@ $f$;
   $restProcess=Start-Process -FilePath $restExe -WorkingDirectory $fixture -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $fixture 'rest.out') -RedirectStandardError (Join-Path $fixture 'rest.err')
   Await-Service "$restBase/" $restProcess
 
-  $personalBefore = @(Invoke-Pg -At -f 'supabase/verification/preflight_202611300001.sql')
+  $personalBefore = @(Invoke-Pg -At -f 'supabase/verification/preflight_202611300002.sql')
   if ($personalBefore[0] -ne 'f|f|f|f|f|f') { throw 'Unexpected personal budget table before migration' }
   & node 'supabase/verification/run_households_browser_local.cjs' $authBase $restBase $playwright $browser '--before-personal-migration'
   if ($LASTEXITCODE -ne 0) { throw 'Pre-migration browser test failed' }
@@ -151,7 +151,7 @@ $f$;
   foreach ($migration in ($migrations | Where-Object Name -GE $personalMigration)) {
     Invoke-Pg -f $migration.FullName
   }
-  $personalAfter = @(Invoke-Pg -At -f 'supabase/verification/preflight_202611300001.sql')
+  $personalAfter = @(Invoke-Pg -At -f 'supabase/verification/preflight_202611300002.sql')
   if ($personalAfter[0] -ne 't|t|t|t|t|f' -or $personalAfter[-1] -ne 't') { throw 'Personal budget schema or household budget grant is incomplete' }
   $personalEndpoint = "$restBase/personal_finance_settings?select=user_id&limit=0"
   $reloadObserved = $false
