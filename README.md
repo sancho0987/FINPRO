@@ -67,7 +67,8 @@ Para OAuth usa `npm run dev` y abre **http://localhost:5173**: Vite entrega el
 frontend y reenvía `/api` a Express en el puerto 3000. El `.env` debe contener
 `APP_URL=http://localhost:5173`, `GOOGLE_LOGIN_ENABLED=true` y mantener
 `COOKIE_SECURE` sin definir (en desarrollo equivale a `false`). En Supabase
-registra `http://localhost:5173/oauth-callback.html` y
+registra `http://localhost:5173/oauth-callback.html`,
+`http://localhost:5173/auth-callback.html` y
 `http://localhost:5173/**` como Redirect URLs, y registra
 `http://localhost:5173` como origen autorizado en Google Cloud. Vite usa
 estrictamente el puerto 5173 para impedir que un cambio automático de puerto
@@ -80,7 +81,7 @@ No mezcles ambos modos.
 
 ## 6. Recuperación de contraseña y correo (servicio externo)
 
-En SQLite, sin SMTP configurado el enlace de recuperación se imprime en la consola (útil en desarrollo). En Supabase, la confirmación de cuenta y la recuperación usan el servicio de correo de Supabase; define su URL de redirección para `APP_URL` y el callback `/reset.html`. Para producción con SQLite configura SMTP en `.env`:
+En SQLite, sin SMTP configurado el enlace de recuperación se imprime en la consola (útil en desarrollo). En Supabase, la confirmación de cuenta y la recuperación usan el servicio de correo de Supabase. Añade `http://localhost:5173/auth-callback.html` (y su equivalente HTTPS de producción) a **Authentication → URL Configuration → Redirect URLs**. Este callback elimina los tokens de la URL, establece solo cookies `httpOnly` y después dirige a la aplicación o al cambio de contraseña. Para producción con SQLite configura SMTP en `.env`:
 
 ```
 SMTP_HOST=smtp.gmail.com
@@ -134,6 +135,6 @@ legacy/  prototipo original (FINPRO.original.html)
 
 ## 11. Despliegue (notas)
 
-Render: conecta el repositorio usando el blueprint `render.yaml` (build `npm ci && npm run build`, start `npm start`, comprobación `/api/health`, despliegue automático desactivado). Configura `NODE_ENV=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_LOGIN_ENABLED=true` y `TRUST_PROXY=1`; usa la clave publicable o anon, nunca `service_role` ni `secret`. `APP_URL` usa `RENDER_EXTERNAL_URL` automáticamente y solo hace falta definirla si se usa un dominio propio. El servidor falla al arrancar en producción si faltan las variables Supabase, evitando SQLite efímero. En Supabase Auth, permite el dominio HTTPS de Render y las rutas `/app`, `/reset.html` y `/oauth-callback.html`; revisa confirmación de correo y SMTP antes de habilitar el servicio. SQLite no es persistente entre despliegues de Render y no debe usarse como base de producción.
+Render: conecta el repositorio usando el blueprint `render.yaml` (build `npm ci && npm run build`, start `npm start`, comprobación `/api/health`, despliegue automático desactivado). Configura `NODE_ENV=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_LOGIN_ENABLED=true` y `TRUST_PROXY=1`; usa la clave publicable o anon, nunca `service_role` ni `secret`. `APP_URL` usa `RENDER_EXTERNAL_URL` automáticamente y solo hace falta definirla si se usa un dominio propio. El servidor falla al arrancar en producción si faltan las variables Supabase, evitando SQLite efímero. En Supabase Auth, permite el dominio HTTPS de Render y las rutas `/app`, `/reset`, `/oauth-callback.html` y `/auth-callback.html`; revisa confirmación de correo y SMTP antes de habilitar el servicio. SQLite no es persistente entre despliegues de Render y no debe usarse como base de producción.
 
 Variables opcionales de la aplicación: `SESSION_TTL_DAYS`, `COOKIE_SECURE`, `TRUST_PROXY`, `ALLOW_REGISTRATION` y `PORT`. `DATABASE_PATH` y las variables SMTP de la aplicación se usan para el modo SQLite; en producción Supabase Auth administra confirmación y recuperación de correo.

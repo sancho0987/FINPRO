@@ -15,6 +15,9 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const [done, setDone] = useState('');
   const [progress, setProgress] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [emailForVerification, setEmailForVerification] = useState('');
+  const [needsVerification, setNeedsVerification] = useState(false);
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const supportsGoogle = mode === 'login' || mode === 'register';
   useEffect(() => {
@@ -47,10 +50,26 @@ export function AuthPage({ mode }: { mode: Mode }) {
     window.location.assign(`/api/auth/oauth/google?next=${encodeURIComponent(next)}`);
   };
 
+  const resendConfirmation = async () => {
+    if (!emailForVerification) return;
+    setError('');
+    setResending(true);
+    try {
+      const result = await api.post<{ message: string }>('/api/auth/resend-confirmation', { email: emailForVerification });
+      setDone(result.message);
+      setNeedsVerification(false);
+    } catch (cause) {
+      setError(cause instanceof ApiError || cause instanceof Error ? cause.message : 'No pudimos reenviar el enlace.');
+    } finally {
+      setResending(false);
+    }
+  };
+
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError('');
     setProgress('');
+    setNeedsVerification(false);
     setBusy(true);
     const values = Object.fromEntries(new FormData(event.currentTarget).entries());
     try {
@@ -64,6 +83,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
       if (mode === 'register') {
         if (values.password !== values.confirm) throw new Error('Las contraseñas no coinciden.');
         const result = await api.post<{ message?: string }>('/api/auth/register', { name: values.name, email: values.email, password: values.password });
+        setEmailForVerification(String(values.email));
         if (result.message) {
           setDone(result.message);
           return;
@@ -78,11 +98,20 @@ export function AuthPage({ mode }: { mode: Mode }) {
         setDone('Si el correo existe, recibirás un enlace para restablecer tu contraseña.');
       }
       if (mode === 'reset') {
-        const token = new URLSearchParams(location.search).get('token');
-        await api.post('/api/auth/reset-password', { token, password: values.password });
+        if (values.password !== values.confirm) throw new Error('Las contraseñas no coinciden.');
+        const query = new URLSearchParams(location.search);
+        if (query.get('recovery') === '1') {
+          await api.post('/api/auth/recovery/password', { password: values.password });
+        } else {
+          await api.post('/api/auth/reset-password', { token: query.get('token'), password: values.password });
+        }
         setDone('Tu contraseña fue actualizada. Ya puedes iniciar sesión.');
       }
     } catch (cause) {
+      if (mode === 'login' && cause instanceof ApiError && /confirma tu correo/i.test(cause.message)) {
+        setEmailForVerification(String(values.email));
+        setNeedsVerification(true);
+      }
       setError(cause instanceof ApiError || cause instanceof Error ? cause.message : 'No pudimos completar la solicitud.');
     } finally {
       setBusy(false);
@@ -151,6 +180,11 @@ export function AuthPage({ mode }: { mode: Mode }) {
           {done ? (
             <div className="success-box">
               <p>{done}</p>
+              {mode === 'register' && emailForVerification && (
+                <button className="btn btn-ghost auth-action" type="button" disabled={resending} onClick={resendConfirmation}>
+                  {resending ? 'Reenviando…' : 'Reenviar enlace de confirmación'}
+                </button>
+              )}
               {mode === 'reset' && (
                 <Link className="btn btn-primary btn-block" to="/login">
                   Ir a iniciar sesión
@@ -161,7 +195,12 @@ export function AuthPage({ mode }: { mode: Mode }) {
             <form onSubmit={submit} noValidate>
               {error && (
                 <div className="form-error" role="alert">
-                  {error}
+                  <p>{error}</p>
+                  {needsVerification && emailForVerification && (
+                    <button className="btn btn-ghost auth-error-action" type="button" disabled={resending} onClick={resendConfirmation}>
+                      {resending ? 'Reenviando…' : 'Reenviar enlace de confirmación'}
+                    </button>
+                  )}
                 </div>
               )}
               {progress && (
@@ -181,14 +220,20 @@ export function AuthPage({ mode }: { mode: Mode }) {
               {mode === 'register' && <Field name="name" label="Nombre" autoComplete="name" />}
               {mode !== 'reset' && <Field name="email" label="Correo electrónico" type="email" autoComplete="email" />}
               {mode !== 'forgot' && (
-                <Field
-                  name="password"
-                  label={mode === 'reset' ? 'Nueva contraseña' : 'Contraseña'}
-                  type="password"
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                />
+                <>
+                  <Field
+                    name="password"
+                    label={mode === 'reset' ? 'Nueva contraseña' : 'Contraseña'}
+                    type="password"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    minLength={mode === 'login' ? undefined : 8}
+                  />
+                  {(mode === 'register' || mode === 'reset') && <p className="password-note">Usa al menos 8 caracteres, con una letra y un número.</p>}
+                </>
               )}
-              {(mode === 'register' || mode === 'reset') && <Field name="confirm" label="Confirmar contraseña" type="password" autoComplete="new-password" />}
+              {(mode === 'register' || mode === 'reset') && (
+                <Field name="confirm" label="Confirmar contraseña" type="password" autoComplete="new-password" minLength={8} />
+              )}
               <button className="btn btn-primary btn-block" disabled={busy}>
                 {busy
                   ? progress || 'Procesando…'
@@ -218,11 +263,23 @@ export function AuthPage({ mode }: { mode: Mode }) {
     </div>
   );
 }
-function Field({ name, label, type = 'text', autoComplete }: { name: string; label: string; type?: string; autoComplete?: string }) {
+function Field({
+  name,
+  label,
+  type = 'text',
+  autoComplete,
+  minLength,
+}: {
+  name: string;
+  label: string;
+  type?: string;
+  autoComplete?: string;
+  minLength?: number;
+}) {
   return (
     <div className="field">
       <label htmlFor={name}>{label}</label>
-      <input className="input" id={name} name={name} type={type} autoComplete={autoComplete} required />
+      <input className="input" id={name} name={name} type={type} autoComplete={autoComplete} minLength={minLength} required />
     </div>
   );
 }

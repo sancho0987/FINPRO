@@ -6,7 +6,9 @@ const { AppError, badRequest, forbidden, unauthorized } = require('../utils/erro
 const { randomToken } = require('../utils/crypto');
 
 const GOOGLE_OAUTH_COOKIE = 'finpro_google_oauth';
+const RECOVERY_COOKIE = 'finpro_recovery';
 const oauthCookieOptions = () => ({ httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, path: '/', maxAge: 10 * 60 * 1000 });
+const recoveryCookieOptions = () => ({ httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, path: '/', maxAge: 15 * 60 * 1000 });
 
 function safeNext(value) {
   if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return '/app';
@@ -96,7 +98,7 @@ const setAuthSession = (res, data) => {
 async function register(req, res) {
   if (!config.allowRegistration) throw forbidden('El registro de nuevas cuentas está deshabilitado.');
   const { name, email, password } = req.valid.body;
-  const redirectTo = `${config.appUrl}/app`;
+  const redirectTo = new URL('/auth-callback.html?type=signup', oauthAppUrl(req)).toString();
   const data = await authRequest(`/signup?redirect_to=${encodeURIComponent(redirectTo)}`, { body: { email, password, data: { full_name: name } } });
   setAuthSession(res, data.session || data);
   const hasSession = Boolean(data.access_token || data.session?.access_token);
@@ -155,9 +157,48 @@ async function logout(req, res) {
 }
 
 async function forgot(req, res) {
-  const redirectTo = `${config.appUrl}/reset.html`;
+  const redirectTo = new URL('/auth-callback.html?type=recovery', oauthAppUrl(req)).toString();
   await authRequest(`/recover?redirect_to=${encodeURIComponent(redirectTo)}`, { body: { email: req.valid.body.email } });
   res.json({ ok: true, message: 'Si el correo está registrado, te enviamos un enlace para restablecer tu contraseña.' });
+}
+
+async function resendConfirmation(req, res) {
+  const redirectTo = new URL('/auth-callback.html?type=signup', oauthAppUrl(req)).toString();
+  await authRequest(`/resend?redirect_to=${encodeURIComponent(redirectTo)}`, { body: { email: req.valid.body.email, type: 'signup' } });
+  // Deliberately do not reveal whether the address exists or is already confirmed.
+  res.json({ ok: true, message: 'Si la cuenta necesita confirmación, enviamos un nuevo enlace a ese correo.' });
+}
+
+async function completeEmailConfirmation(req, res) {
+  const { accessToken, refreshToken } = req.valid.body;
+  const user = await authRequest('/user', { method: 'GET', accessToken });
+  if (!user?.id || !(user.email_confirmed_at || user.confirmed_at)) {
+    throw forbidden('No se pudo confirmar el correo. Solicita un nuevo enlace e inténtalo de nuevo.');
+  }
+  setAuthSession(res, { access_token: accessToken, refresh_token: refreshToken, expires_in: 3600 });
+  res.json({ ok: true, next: '/dashboard' });
+}
+
+async function beginRecoverySession(req, res) {
+  const { accessToken } = req.valid.body;
+  const user = await authRequest('/user', { method: 'GET', accessToken });
+  if (!user?.id) throw badRequest('El enlace de recuperación es inválido o ya expiró.');
+  // Keep the recovery credential out of JavaScript and out of the address bar.
+  // It is intentionally separate from a regular FINPRO session and short-lived.
+  res.cookie(RECOVERY_COOKIE, accessToken, recoveryCookieOptions());
+  res.json({ ok: true, next: '/reset?recovery=1' });
+}
+
+async function finishRecovery(req, res) {
+  const accessToken = req.cookies?.[RECOVERY_COOKIE];
+  if (!accessToken) throw unauthorized('Tu enlace de recuperación expiró. Solicita uno nuevo.');
+  try {
+    await authRequest('/user', { method: 'PUT', accessToken, body: { password: req.valid.body.password } });
+  } finally {
+    res.clearCookie(RECOVERY_COOKIE, recoveryCookieOptions());
+  }
+  clearSessionCookies(res);
+  res.json({ ok: true, message: 'Contraseña actualizada. Ya puedes iniciar sesión.' });
 }
 
 async function verifyReset(req, res) {
@@ -233,6 +274,10 @@ module.exports = {
   completeGoogle,
   logout,
   forgot,
+  resendConfirmation,
+  completeEmailConfirmation,
+  beginRecoverySession,
+  finishRecovery,
   verifyReset,
   reset,
   completeRecovery,
@@ -245,4 +290,5 @@ module.exports = {
   decodeOAuthState,
   oauthAppUrl,
   GOOGLE_OAUTH_COOKIE,
+  RECOVERY_COOKIE,
 };

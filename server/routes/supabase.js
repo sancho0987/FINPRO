@@ -16,6 +16,10 @@ const resetBody = z
   .object({ tokenHash: z.string().min(20).max(512).optional(), token: z.string().min(20).max(512).optional(), password: S.auth.reset.shape.password })
   .refine((v) => v.tokenHash || v.token, 'El enlace de recuperación no es válido.');
 const recoveryBody = z.object({ accessToken: z.string().min(20).max(4096), password: S.auth.reset.shape.password });
+const callbackSession = z.object({
+  accessToken: z.string().min(20).max(4096),
+  refreshToken: z.string().min(1).max(4096),
+});
 const googleOAuthCompletion = z.object({
   state: z.string().min(20).max(200),
   accessToken: z.string().min(20).max(4096),
@@ -35,6 +39,10 @@ api.get('/auth/oauth/google', authLimiter, auth.beginGoogle);
 api.post('/auth/oauth/google/complete', authLimiter, validate('body', googleOAuthCompletion), auth.completeGoogle);
 api.post('/auth/logout', auth.logout);
 api.post('/auth/forgot-password', authLimiter, validate('body', S.auth.forgot), auth.forgot);
+api.post('/auth/resend-confirmation', authLimiter, validate('body', S.auth.forgot), auth.resendConfirmation);
+api.post('/auth/confirm-email/complete', authLimiter, validate('body', callbackSession), auth.completeEmailConfirmation);
+api.post('/auth/recovery/complete', authLimiter, validate('body', callbackSession), auth.beginRecoverySession);
+api.post('/auth/recovery/password', authLimiter, validate('body', z.object({ password: S.auth.reset.shape.password })), auth.finishRecovery);
 api.post('/auth/verify-reset', authLimiter, validate('body', resetVerification), auth.verifyReset);
 api.post('/auth/reset-password', authLimiter, validate('body', resetBody), auth.reset);
 api.post('/auth/complete-recovery', authLimiter, validate('body', recoveryBody), auth.completeRecovery);
