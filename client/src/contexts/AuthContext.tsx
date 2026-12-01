@@ -19,6 +19,7 @@ export function AuthProvider({ children }: PropsWithChildren) {
   const refresh = useCallback(async () => {
     // No hay sesión al visitar login/registro: es un estado normal, no un error visible.
     const result = await api.get<Bootstrap>('/api/bootstrap', undefined, { silent401: true });
+    if (!result?.settings || !result.user) throw new ApiError(502, 'BOOTSTRAP_INVALID', 'El servidor devolvió una sesión incompleta.');
     setData(result);
     setPeriod((old) => old ?? currentPeriod(result.settings.cutoffDay));
   }, []);
