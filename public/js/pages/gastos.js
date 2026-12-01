@@ -1,29 +1,36 @@
 import { api } from '../api.js';
 import { html, raw, setHtml, $, money, fmtDate, periodRange, periodLabel, debounce } from '../utils.js';
 import { icon } from '../icons.js';
-import { app } from '../store.js';
+import { app, assignmentName, cutoffFor, periodFor, showFinancialScope, visibilityFromHash } from '../store.js';
 import { openTxModal, deleteTx } from '../forms.js';
 import { antPill } from '../components/tx.js';
 import { toast } from '../ui.js';
 import { avatarMarkup } from '../components/avatar.js';
+import { openReportExport } from '../components/report-export.js';
 
 // Los filtros se conservan al cambiar de sección o recargar datos
-const F = { q: '', type: '', categoryId: '', memberId: '', scope: 'period', sort: 'date', dir: 'desc', page: 1, visibility: 'shared' };
+const F = { q: '', type: '', categoryId: '', memberId: '', scope: 'period', sort: 'date', dir: 'desc', page: 1 };
 let previousHome;
+let previousVisibility;
 
 export async function render({ root, isCurrent, signal }) {
   const version = (root.txRenderVersion || 0) + 1;
   root.txRenderVersion = version;
-  if (previousHome !== app.householdId) {
+  const visibility = app.householdId && (!app.personalMovements || visibilityFromHash() === 'shared') ? 'shared' : 'personal';
+  if (previousHome !== app.householdId || previousVisibility !== visibility) {
     Object.assign(F, { categoryId: '', memberId: '', page: 1 });
     previousHome = app.householdId;
+    previousVisibility = visibility;
   }
-  const personal = app.personalMovements && (!app.householdId || F.visibility === 'personal');
-  const cutoff = app.settings.cutoffDay;
+  const personal = app.sharedHouseholds && visibility === 'personal';
+  showFinancialScope(root, visibility);
+  const cutoff = cutoffFor(visibility);
+  const { year, month } = periodFor(visibility);
   const displayMoney = (amount) => money(amount, { currency: personal ? 'COP' : undefined });
-  const { from, to } = periodRange(app.period.year, app.period.month, cutoff);
+  const { from, to } = periodRange(year, month, cutoff);
   const params = { q: F.q, type: F.type, categoryId: personal ? '' : F.categoryId, memberId: personal ? '' : F.memberId,
-    sort: F.sort, dir: F.dir, page: F.page, limit: 15, visibility: personal ? 'personal' : undefined,
+    sort: F.sort, dir: F.dir, page: F.page, limit: 15, visibility: app.sharedHouseholds ? visibility : undefined,
+    householdId: visibility === 'shared' ? app.householdId : undefined,
     ...(F.scope === 'period' ? { from, to } : {}) };
   const data = await api.get('/api/transactions', params, { signal });
   if (!isCurrent() || root.txRenderVersion !== version) return;
@@ -32,10 +39,12 @@ export async function render({ root, isCurrent, signal }) {
   const opt = (v, cur, label) => html`<option value="${v}" ${raw(String(cur) === String(v) ? 'selected' : '')}>${label}</option>`;
   const sortBtn = (key, label) => html`<button type="button" class="sort-btn" data-sort="${key}" aria-label="Ordenar por ${label}">${label}${F.sort === key ? raw(icon(F.dir === 'asc' ? 'up' : 'down')) : ''}</button>`;
   const hasFilters = params.q || params.type || params.categoryId || params.memberId;
+  const period = periodLabel(year, month, cutoff);
+  const exportFilters = { ...params, page: undefined, limit: undefined };
 
   setHtml(root, html`
-    <div class="page-head"><div><h1>Movimientos</h1><p>${F.scope === 'period' ? periodLabel(app.period.year, app.period.month, cutoff) : 'Todo el historial'}${personal ? ' · Solo tú · COP' : ''}</p></div>
-      <div class="actions"><a class="btn btn-ghost" id="export" aria-label="Exportar CSV" href="${api.url('/api/transactions/export.csv', { ...params, page: undefined, limit: undefined })}" download>${raw(icon('download'))}<span class="hide-mobile">Exportar CSV</span></a>
+    <div class="page-head"><div><h1>Movimientos</h1><p>${F.scope === 'period' ? period : 'Todo el historial'}${personal ? ' · Solo tú · COP' : ''}</p></div>
+      <div class="actions"><button class="btn btn-ghost" id="export" type="button" aria-haspopup="dialog">${raw(icon('download'))}Exportar</button>
       <button class="btn btn-primary hide-mobile" type="button" data-add>${raw(icon('plus'))}Nuevo</button></div></div>
     <section class="panel">
       ${app.personalMovements && app.householdId ? html`<div class="household-scope" role="group" aria-label="Visibilidad">
@@ -45,7 +54,7 @@ export async function render({ root, isCurrent, signal }) {
         <div class="search"><span class="sr-only"><label for="f-q">Buscar</label></span>${raw(icon('search'))}<input class="input" id="f-q" type="search" placeholder="Buscar por descripción o nota" value="${F.q}"></div>
         <select class="select" id="f-type" aria-label="Tipo">${opt('', F.type, 'Todos los tipos')}${opt('gasto', F.type, 'Gastos')}${opt('ingreso', F.type, 'Ingresos')}</select>
         ${personal ? '' : html`<select class="select" id="f-cat" aria-label="Categoría">${opt('', F.categoryId, 'Todas las categorías')}${app.categories.map((c) => opt(c.id, F.categoryId, `${c.emoji} ${c.name}`))}</select>
-        <select class="select" id="f-mem" aria-label="Miembro">${opt('', F.memberId, 'Todos los miembros')}${app.members.map((m) => opt(m.id, F.memberId, `${m.emoji} ${m.name}`))}${opt('none', F.memberId, 'Sin asignar')}</select>`}
+        <select class="select" id="f-mem" aria-label="Miembro">${opt('', F.memberId, 'Todos los miembros')}${app.members.map((m) => opt(m.id, F.memberId, `${m.emoji} ${assignmentName(m)}`))}${opt('none', F.memberId, 'Sin asignar')}</select>`}
         <select class="select" id="f-scope" aria-label="Rango">${opt('period', F.scope, 'Este período')}${opt('all', F.scope, 'Todo el historial')}</select>
       </form>
       <div class="summary-line"><span><b>${data.total}</b> movimiento(s)</span><span>Ingresos <b style="color:var(--brand)">${displayMoney(data.totals.income)}</b></span><span>Gastos <b style="color:var(--danger)">${displayMoney(data.totals.expense)}</b></span>
@@ -82,15 +91,25 @@ export async function render({ root, isCurrent, signal }) {
   $('#f-scope', root).addEventListener('change', (e) => setF({ scope: e.target.value }));
   $('#filters', root).addEventListener('submit', (e) => e.preventDefault());
   const clear = () => setF({ q: '', type: '', categoryId: '', memberId: '' });
+  $('#export', root).addEventListener('click', () => openReportExport(
+    { ...exportFilters, year, month, months: 1 }, period, {
+      title: 'Exportar movimientos',
+      csvParams: exportFilters,
+      rangeNote: F.scope === 'all' ? 'PDF y Excel incluyen este período. CSV incluye todo el historial filtrado.' : '',
+    }
+  ));
   $('#clear', root)?.addEventListener('click', clear);
   $('#clear2', root)?.addEventListener('click', clear);
-  root.__data = data; root.__setF = setF; root.__visibility = personal ? 'personal' : 'shared';
+  root.__data = data; root.__setF = setF; root.__visibility = visibility;
   if (root.__bound) return;
   root.__bound = true;
   root.addEventListener('click', (e) => {
     const { __data: data, __setF: setF } = root;
     const scope = e.target.closest('[data-visibility]');
-    if (scope) return setF({ visibility: scope.dataset.visibility, categoryId: '', memberId: '' });
+    if (scope) {
+      if (scope.dataset.visibility !== root.__visibility) location.hash = `/gastos?visibility=${scope.dataset.visibility}`;
+      return;
+    }
     if (e.target.closest('[data-add]')) return openTxModal(null, { visibility: root.__visibility });
     const ed = e.target.closest('[data-edit]'); if (ed) return openTxModal(data.items.find((t) => String(t.id) === ed.dataset.edit));
     const del = e.target.closest('[data-del]'); if (del) return deleteTx(data.items.find((t) => String(t.id) === del.dataset.del));

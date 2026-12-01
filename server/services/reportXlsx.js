@@ -102,8 +102,12 @@ async function createXlsx(report) {
   if (!byCategory.length) banner(summary, 11, 1, 10, 'Gastos por categoría · Sin gastos en el período.', pale, green, 12, 25, true);
   if (!monthly.some((p) => p.count)) banner(summary, byCategory.length ? 28 : 13, 1, 10, 'Evolución mensual · Sin movimientos en el rango histórico.', pale, green, 12, 25, true);
 
-  const movementHeaders = ['Fecha', 'Tipo', 'Descripción', 'Categoría', 'Miembro', `Monto (${currency})`, 'Nota', 'Hormiga'];
-  const movementWidths = [15, 13, 38, 26, 25, 32, 52, 12];
+  const movementHeaders = ['Fecha', 'Tipo', 'Descripción', 'Categoría'];
+  const movementWidths = [15, 13, 38, 26];
+  if (!report.personal) { movementHeaders.push('Miembro'); movementWidths.push(25); }
+  const amountColumn = movementHeaders.length + 1;
+  movementHeaders.push(`Monto (${currency})`, 'Nota', 'Hormiga');
+  movementWidths.push(32, 52, 12);
   if (report.shared) { movementHeaders.push('Registrado por'); movementWidths.push(26); }
   const lastSheetSize = 1_048_571;
   for (let start = 0; start < Math.max(movements.length, 1); start += lastSheetSize) {
@@ -111,12 +115,15 @@ async function createXlsx(report) {
     const name = start ? `Movimientos ${start / lastSheetSize + 1}` : 'Movimientos';
     const sheet = addSheet(book, name, movementWidths, report);
     const rows = part.map((tx) => {
-      const row = [tx.date, tx.type === 'ingreso' ? 'Ingreso' : 'Gasto', tx.description, categoryName(tx), tx.member?.name,
-        tx.cents, tx.note, tx.isAnt ? 'Sí' : ''];
+      const row = [tx.date, tx.type === 'ingreso' ? 'Ingreso' : 'Gasto', tx.description, categoryName(tx)];
+      if (!report.personal) row.push(tx.member?.name);
+      row.push(tx.cents, tx.note, tx.isAnt ? 'Sí' : '');
       if (report.shared) row.push(tx.authorName);
       return row;
     });
-    addTable(sheet, movementHeaders, rows, { moneyCols: [6], dateCols: [1], wrapCols: report.shared ? [3, 4, 5, 7, 9] : [3, 4, 5, 7], currency, empty: 'Sin movimientos en el período.' });
+    const wrapCols = report.personal ? [3, 4, 6] : [3, 4, 5, 7];
+    if (report.shared) wrapCols.push(9);
+    addTable(sheet, movementHeaders, rows, { moneyCols: [amountColumn], dateCols: [1], wrapCols, currency, empty: 'Sin movimientos en el período.' });
   }
 
   addTable(addSheet(book, 'Gastos por categoría', [42, 32, 19], report), ['Categoría', `Gastos (${currency})`, 'Movimientos'],

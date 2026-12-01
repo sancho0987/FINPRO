@@ -80,10 +80,14 @@ const csvCell = (value) => {
 };
 
 function csvReport(report) {
-  const header = ['Fecha', 'Tipo', 'Descripción', 'Categoría', 'Miembro', 'Monto', 'Nota'];
+  const header = ['Fecha', 'Tipo', 'Descripción', 'Categoría'];
+  if (!report.personal) header.push('Miembro');
+  header.push(report.personal ? `Monto (${report.currency})` : 'Monto', 'Nota');
   if (report.shared) header.push('Registrado por', 'Visibilidad');
   const lines = report.movements.map((row) => {
-    const cells = [row.date, row.type, row.description, row.category?.name, row.member?.name, decimalAmount(row.cents), row.note];
+    const cells = [row.date, row.type, row.description, row.category?.name];
+    if (!report.personal) cells.push(row.member?.name);
+    cells.push(decimalAmount(row.cents), row.note);
     if (report.shared) cells.push(row.authorName, 'Hogar');
     return cells.map(csvCell).join(',');
   });
@@ -98,7 +102,8 @@ async function sendReport(res, report, format) {
   };
   const [contentType, generate] = formats[format];
   const content = await generate();
-  res.attachment(`finpro-${report.period.from}_${report.period.to}.${format}`).type(contentType).send(content);
+  const prefix = report.personal ? 'finpro-personal' : 'finpro';
+  res.attachment(`${prefix}-${report.period.from}_${report.period.to}.${format}`).type(contentType).send(content);
 }
 
 module.exports = { buildReport, sendReport, decimalAmount, formatDate, money, count, categoryName };

@@ -55,7 +55,9 @@ export function openModal(content, { onClose, canClose, label = 'Diálogo' } = {
   overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
   $$('[data-close]', modal).forEach((b) => b.addEventListener('click', () => close()));
   const first = $('input:not([type=hidden]):not([type=radio]), select, textarea', modal) || $('button', modal);
-  setTimeout(() => first && first.focus(), 30);
+  setTimeout(() => {
+    if (first?.isConnected && !modal.contains(document.activeElement)) first.focus();
+  }, 30);
   return { el: modal, close };
 }
 

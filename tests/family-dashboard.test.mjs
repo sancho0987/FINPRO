@@ -23,7 +23,7 @@ test('el resumen suma en centavos, agrupa por autor y conserva autores históric
   assert.deepEqual(report.categories.map(({ name, cents, share }) => [name, cents, share]), [
     ['Alimentación', 2202, 50], ['Transporte', 2202, 50],
   ]);
-  assert.deepEqual(report.expenses.map(({ id }) => id), [4, 2, 1]);
+  assert.deepEqual(report.history.map(({ id }) => id), [4, 3, 2, 1]);
 });
 
 test('combina los filtros y calcula porcentajes sobre el gasto filtrado', () => {
@@ -31,11 +31,11 @@ test('combina los filtros y calcula porcentajes sobre el gasto filtrado', () => 
   assert.deepEqual([report.spent, report.income, report.balance, report.count], [2202, 0, -2202, 1]);
   assert.equal(report.members[0].share, 100);
   assert.equal(report.categories[0].share, 100);
-  assert.deepEqual(report.expenses.map(({ id }) => id), [2]);
+  assert.deepEqual(report.history.map(({ id }) => id), [2]);
   const incomeOnly = calculateFamily(movements, people, categories, { byAuthor: true, member: 'b', category: food.id });
   assert.deepEqual([incomeOnly.spent, incomeOnly.income, incomeOnly.count], [0, 5100, 1]);
   assert.deepEqual(incomeOnly.categories, []);
-  assert.deepEqual(incomeOnly.expenses, []);
+  assert.deepEqual(incomeOnly.history.map(({ id }) => id), [3]);
   assert.equal(incomeOnly.members[0].share, 0);
 });
 
@@ -48,5 +48,5 @@ test('los perfiles de asignación conservan sus totales y el modo local agrupa p
   assert.equal(report.spent, 3303);
   assert.equal(report.members[0].name, 'Perfil familiar');
   const empty = calculateFamily([], new Map(), categories, { byAuthor: true });
-  assert.deepEqual(empty, { income: 0, spent: 0, balance: 0, count: 0, members: [], categories: [], expenses: [] });
+  assert.deepEqual(empty, { income: 0, spent: 0, balance: 0, count: 0, members: [], categories: [], history: [] });
 });

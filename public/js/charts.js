@@ -1,5 +1,5 @@
 // Gráficos con Chart.js, con colores que siguen el tema activo.
-import { moneyCompact, money } from './utils.js';
+import { moneyCompact, money, cap, fmtDate, monthName } from './utils.js';
 
 const registry = {};
 export function palette() {
@@ -25,7 +25,23 @@ export const axes = (p, { y = true } = {}) => ({
   x: { grid: { display: false }, border: { display: false }, ticks: { color: p.faint } },
   y: { display: y, beginAtZero: true, grid: { color: p.grid }, border: { display: false }, ticks: { color: p.faint, maxTicksLimit: 5, callback: (v) => moneyCompact(v) } },
 });
-export const tooltip = (p) => ({
+export const tooltip = (p, currency) => ({
   backgroundColor: p.surface, titleColor: p.text, bodyColor: p.text, borderColor: p.grid, borderWidth: 1, padding: 10, cornerRadius: 10, displayColors: true, boxPadding: 4,
-  callbacks: { label: (c) => ` ${c.dataset.label ? c.dataset.label + ': ' : ''}${money(c.parsed.y ?? c.parsed)}` },
+  callbacks: { label: (c) => ` ${c.dataset.label ? c.dataset.label + ': ' : ''}${money(c.parsed.y ?? c.parsed, { currency })}` },
 });
+
+export function drawMonthly(id, months, cutoff, currency) {
+  const labels = months.map((month) => cutoff === 1 ? cap(monthName(month.month)).slice(0, 3)
+    : fmtDate(month.from, { day: 'numeric', month: 'short' }));
+  return draw(id, (p) => ({
+    type: 'bar',
+    data: { labels, datasets: [
+      { label: 'Gastos', data: months.map((month) => month.spent), backgroundColor: p.danger + 'aa', borderRadius: 5, maxBarThickness: 26 },
+      { label: 'Ingresos', data: months.map((month) => month.income), backgroundColor: p.brand, borderRadius: 5, maxBarThickness: 26 },
+    ] },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { labels: { color: p.text, usePointStyle: true, boxWidth: 8 } }, tooltip: tooltip(p, currency) },
+      scales: axes(p),
+    },
+  }));
+}

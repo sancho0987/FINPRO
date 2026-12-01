@@ -8,7 +8,50 @@ const express = require('express');
 const request = require('supertest');
 const config = require('../server/config');
 const { register } = require('../server/supabase/auth');
+const { errorHandler } = require('../server/middleware/errors');
 const { makeRouterHandlers, budgetTotals, pageTransactions, settingsDto } = require('../server/supabase/api');
+
+test('el editor de presupuesto personal informa si falta la tabla y exige confirmar la fila guardada', async () => {
+  const app = express();
+  const missingTable = { code: 'PGRST205', message: "Could not find the table 'public.personal_finance_settings' in the schema cache" };
+  let error = missingTable;
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: 'own-account' };
+    req.supabase = {
+      from(table) {
+        assert.equal(table, 'personal_finance_settings');
+        return {
+          select: () => ({ eq: (_key, userId) => {
+            assert.equal(userId, req.user.id);
+            return { maybeSingle: async () => ({ data: null, error }) };
+          } }),
+          upsert(values) {
+            assert.equal(values.user_id, req.user.id);
+            return { select: () => ({ single: async () => ({ data: null, error }) }) };
+          },
+        };
+      },
+    };
+    next();
+  });
+  makeRouterHandlers(app);
+  app.use(errorHandler);
+  const client = request(app);
+  const budget = { monthlyBudget: 100, antLimit: 50, categoryBudgets: [] };
+  const read = await client.get('/personal-finance').expect(503);
+  const write = await client.put('/personal-finance').send(budget).expect(503);
+  assert.equal(read.body.error.code, 'DATABASE_MIGRATION_REQUIRED');
+  assert.equal(write.body.error.code, 'DATABASE_MIGRATION_REQUIRED');
+  error = { code: 'PGRST204', message: "Could not find the 'category_budgets' column in the schema cache" };
+  const incomplete = await client.put('/personal-finance').send(budget).expect(503);
+  assert.equal(incomplete.body.error.code, 'DATABASE_MIGRATION_REQUIRED');
+  error = null;
+  const unconfigured = await client.get('/personal-finance').expect(200);
+  assert.equal(unconfigured.body.settings.monthlyBudget, 0);
+  const unconfirmed = await client.put('/personal-finance').send(budget).expect(502);
+  assert.equal(unconfirmed.body.error.code, 'PERSONAL_FINANCE_WRITE');
+});
 
 test('Supabase respeta el cierre de registro antes de llamar al proveedor de identidad', async (t) => {
   const originalAllowRegistration = config.allowRegistration;

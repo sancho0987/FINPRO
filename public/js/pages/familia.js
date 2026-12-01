@@ -1,10 +1,10 @@
 import { api } from '../api.js';
 import { html, raw, setHtml, $, $$, money } from '../utils.js';
 import { icon } from '../icons.js';
-import { app, canManageHousehold, notifyChange } from '../store.js';
+import { app, canManageHousehold, notifyChange, periodFor, showFinancialScope } from '../store.js';
 import { mountFamilyDashboard } from './family-dashboard.js';
 import { assignmentTotals } from './family-data.mjs';
-import { openMemberModal, deleteMember } from '../forms.js';
+import { openMemberModal, deleteMember, linkMemberProfile } from '../forms.js';
 import { avatarMarkup } from '../components/avatar.js';
 import { editMemberAvatar } from '../components/avatar-editor.js';
 import { confirmDialog, toast } from '../ui.js';
@@ -15,10 +15,17 @@ let filterScope;
 let dashboardFilters = {};
 
 export async function render({ root, isCurrent, signal }) {
+  showFinancialScope(root, 'shared');
+  if (!app.sharedHouseholds) {
+    setHtml(root, html`<div class="page-head"><div><h1>Familia</h1></div></div>
+      <section class="panel"><p class="sub">Los hogares compartidos están disponibles con Supabase.</p></section>`);
+    return;
+  }
   const canManage = canManageHousehold();
-  const [overview, summary] = await Promise.allSettled([
-    app.sharedHouseholds ? api.get('/api/household', undefined, { signal }) : null,
-    !app.sharedHouseholds || app.householdId ? api.get('/api/reports/family', app.period, { signal }) : null,
+  const [overview, summary, assignmentMembers] = await Promise.allSettled([
+    api.get('/api/household', undefined, { signal }),
+    app.householdId ? api.get('/api/reports/family', { ...periodFor('shared'), householdId: app.householdId }, { signal }) : null,
+    app.householdId ? api.get('/api/members', { householdId: app.householdId }, { signal }) : null,
   ]);
   if (!isCurrent()) return;
   const home = overview.value;
@@ -27,10 +34,27 @@ export async function render({ root, isCurrent, signal }) {
     return;
   }
   const s = summary.value;
+  if (assignmentMembers.value) app.members = assignmentMembers.value.members;
+  root.addEventListener('click', (e) => {
+    if (!canManage || !home) return;
+    if (e.target.closest('[data-add-member]')) return openMemberModal();
+    const link = e.target.closest('[data-link-profile]');
+    if (link) {
+      const profile = app.members.find((m) => m.id === link.dataset.linkProfile);
+      const accountProfiles = new Map(app.members.filter((m) => m.accountId).map((m) => [m.accountId, m]));
+      const candidates = [...accountProfiles.values()].filter((m) => m.assignable && m.accountGenerated)
+        .map((m) => ({ id: m.accountId, name: m.accountName || m.name }));
+      if (profile && candidates.length) return linkMemberProfile(profile, candidates, home.id);
+      return;
+    }
+    const avatar = e.target.closest('[data-avatar]'); if (avatar) { const member = app.members.find((m) => String(m.id) === avatar.dataset.avatar); if (member) editMemberAvatar(member); return; }
+    const ed = e.target.closest('[data-edit]'); if (ed) return openMemberModal(app.members.find((m) => String(m.id) === ed.dataset.edit));
+    const del = e.target.closest('[data-del]'); if (del) return deleteMember(app.members.find((m) => String(m.id) === del.dataset.del));
+  });
   const hasOverviewPanel = Boolean(home) || overview.status === 'rejected';
   const mountOverview = () => {
     const panel = $('[data-household]', root);
-    if (home) return mountHousehold(panel, home, isCurrent);
+    if (home) return mountHousehold(panel, home, isCurrent, s?.movements ?? []);
     if (overview.status === 'rejected') {
       setHtml(panel, unavailablePanel('Hogar compartido', overview.reason));
       panel.addEventListener('household-changed', () => { if (isCurrent()) notifyChange(true); }, { once: true });
@@ -43,34 +67,10 @@ export async function render({ root, isCurrent, signal }) {
     mountOverview();
     return;
   }
-  const assignments = assignmentTotals(s.movements);
-  const profiles = app.members.map((member) => ({ ...member, ...(assignments.get(member.id) ?? { spent: 0, count: 0 }) }));
-  const unassigned = assignments.get('unassigned') ?? { spent: 0, count: 0 };
-  const total = [...assignments.values()].reduce((sum, entry) => sum + entry.spent, 0);
-  const share = (v) => (total ? Math.round((v / total) * 100) : 0);
-  const addMember = canManage ? html`<div class="actions"><button class="btn btn-primary" type="button" data-add-member>${raw(icon('plus'))}Añadir miembro</button></div>` : '';
-
   setHtml(root, html`
     <div class="page-head"><div><h1>Familia</h1></div></div>
     ${hasOverviewPanel ? html`<div data-household></div>` : ''}
-    <div data-family-dashboard></div>
-    <div class="page-head"><div><h2>Perfiles para asignar gastos</h2></div>${addMember}</div>
-    <div class="members">
-      ${profiles.map((m) => html`<article class="member" style="--c:${m.color}">
-        ${canManage ? html`<div class="m-actions"><button class="btn btn-icon danger" type="button" data-del="${m.id}" aria-label="Eliminar ${m.name}" title="Eliminar integrante">${raw(icon('trash'))}</button></div>
-        ` : ''}
-        ${canManage
-          ? html`<button class="m-ava member-avatar-trigger" type="button" data-avatar="${m.id}" title="Personalizar avatar" aria-label="Personalizar avatar de ${m.name}">${memberAvatar(m)}</button>`
-          : html`<div class="m-ava">${memberAvatar(m)}</div>`}<h3>${m.name}</h3><span class="role">${m.role}</span>
-        ${canManage ? html`<button class="member-edit-link" type="button" data-edit="${m.id}" aria-label="Editar datos de ${m.name}">Editar datos</button>` : ''}
-        <div class="m-amt">${m.spent > 0 ? money(m.spent / 100) : '—'}</div>
-        <div class="m-sub">${m.count} gasto(s) · ${share(m.spent)}% del total</div>
-        <div class="track" style="--c:${m.color}"><i data-w="${share(m.spent)}"></i></div></article>`)}
-      ${unassigned.count ? html`<article class="member" style="--c:#94a3b8"><div class="m-ava" aria-hidden="true">👥</div><h3>Sin asignar</h3><span class="role">Gastos sin miembro</span>
-        <div class="m-amt">${money(unassigned.spent / 100)}</div><div class="m-sub">${unassigned.count} gasto(s) · ${share(unassigned.spent)}% del total</div>
-        <div class="track" style="--c:#94a3b8"><i data-w="${share(unassigned.spent)}"></i></div></article>` : ''}
-      ${canManage ? html`<button class="member member-add" type="button" data-add-member><span class="plus">${raw(icon('plus'))}</span>Añadir miembro</button>` : ''}
-    </div>`);
+    <div data-family-dashboard></div>`);
 
   mountOverview();
   const scope = `${app.user.id}:${app.householdId ?? ''}`;
@@ -81,14 +81,6 @@ export async function render({ root, isCurrent, signal }) {
   mountFamilyDashboard($('[data-family-dashboard]', root), {
     ...s, members: app.sharedHouseholds ? home?.members ?? [] : app.members,
     categories: app.categories, byAuthor: app.sharedHouseholds, filters: dashboardFilters,
-  });
-  requestAnimationFrame(() => $$('.track > i', root).forEach((i) => { i.style.width = i.dataset.w + '%'; }));
-  root.addEventListener('click', (e) => {
-    if (!canManage) return;
-    if (e.target.closest('[data-add-member]')) return openMemberModal();
-    const avatar = e.target.closest('[data-avatar]'); if (avatar) { const member = app.members.find((m) => String(m.id) === avatar.dataset.avatar); if (member) editMemberAvatar(member); return; }
-    const ed = e.target.closest('[data-edit]'); if (ed) return openMemberModal(app.members.find((m) => String(m.id) === ed.dataset.edit));
-    const del = e.target.closest('[data-del]'); if (del) return deleteMember(app.members.find((m) => String(m.id) === del.dataset.del));
   });
 }
 
@@ -103,15 +95,63 @@ function memberAvatar(member) {
   return avatarMarkup(member.avatar, { size: 76, label: `Avatar de ${member.name}`, background: member.color });
 }
 
-function mountHousehold(panel, initial, isCurrent) {
+function assignmentMembersMarkup(home, movements, manager) {
+  const assignments = assignmentTotals(movements);
+  const total = [...assignments.values()].reduce((sum, entry) => sum + entry.spent, 0);
+  const accounts = new Map(home.members.map((account) => [account.id, account]));
+  const linked = new Map(app.members.filter((profile) => profile.accountId).map((profile) => [profile.accountId, profile]));
+  const people = home.members.map((account) => ({ account, profile: linked.get(account.id) }));
+  people.push(...app.members.filter((profile) => !accounts.has(profile.accountId)).map((profile) => ({ profile })));
+  const canLink = home.members.some((account) => account.active && linked.get(account.id)?.accountGenerated);
+  const dash = ({ spent, count }) => {
+    const share = total ? Math.round((spent / total) * 100) : 0;
+    return html`<div class="m-amt">${spent ? money(spent / 100) : '—'}</div>
+      <div class="m-sub">${count} gasto(s) · ${share}% del total</div>
+      <div class="track"><i style="width:${share}%"></i></div>`;
+  };
+  const unassigned = assignments.get('unassigned');
+  return html`<div class="household-head"><h3>Integrantes del hogar</h3>
+    ${manager ? html`<button class="btn btn-primary btn-sm" type="button" data-add-member>${raw(icon('plus'))}Añadir integrante sin cuenta</button>` : ''}</div>
+    <div class="members">
+    ${people.map(({ account, profile }) => {
+      const name = account?.name ?? profile.name;
+      const role = account ? `${roles[account.role]}${account.active ? '' : ' · Inactivo'}` : profile.accountId ? 'Cuenta anterior' : profile.role;
+      const canManageAccount = account && account.id !== app.user.id && account.role !== 'owner'
+        && (home.role === 'owner' || (manager && account.role === 'member'));
+      return html`<article class="member" style="--c:${profile?.color || '#4fd1a5'}">
+        ${manager && profile && !profile.accountId ? html`<div class="m-actions"><button class="btn btn-icon danger" type="button" data-del="${profile.id}" aria-label="Eliminar ${profile.name}">${raw(icon('trash'))}</button></div>` : ''}
+        ${manager && profile ? html`<button class="m-ava member-avatar-trigger" type="button" data-avatar="${profile.id}" aria-label="Personalizar avatar de ${name}">${memberAvatar(profile)}</button>`
+          : html`<div class="m-ava">${memberAvatar(profile ?? account)}</div>`}
+        <h3>${name}</h3><span class="role">${role}</span>
+        ${account && profile && profile.name !== name ? html`<span class="sub">Perfil de asignación: ${profile.name}</span>` : ''}
+        ${manager && profile ? html`
+          <button class="member-edit-link" type="button" data-edit="${profile.id}" aria-label="Editar datos de ${name}">Editar datos</button>
+          ${canLink && profile.accountId === null ? html`<button class="member-edit-link" type="button" data-link-profile="${profile.id}">Vincular cuenta</button>` : ''}
+        ` : ''}
+        ${profile ? dash(assignments.get(profile.id) ?? { spent: 0, count: 0 }) : ''}
+        ${canManageAccount ? html`<div class="actions">
+          ${home.role === 'owner' ? html`<button class="btn btn-ghost btn-sm" type="button" data-home-action="${account.role === 'admin' ? 'demote' : 'promote'}" data-id="${account.id}">${account.role === 'admin' ? 'Hacer integrante' : 'Hacer administrador'}</button>` : ''}
+          <button class="btn btn-ghost btn-sm danger" type="button" data-home-action="remove" data-id="${account.id}" aria-label="Quitar a ${name}">Quitar</button>
+        </div>` : ''}
+      </article>`;
+    })}
+    ${unassigned?.count ? html`<article class="member" style="--c:#94a3b8"><h3>Sin asignar</h3>${dash(unassigned)}</article>` : ''}
+    </div>`;
+}
+
+function mountHousehold(panel, initial, isCurrent, movements) {
   let home = initial;
   let busy = false;
-  const paint = () => setHtml(panel, householdMarkup(home));
+  const paint = () => setHtml(panel, householdMarkup(home, movements));
   paint();
 
   const onRemoteChange = ({ detail }) => {
     if (!isCurrent()) return;
     if (busy || JSON.stringify(home) === JSON.stringify(detail)) return;
+    if (JSON.stringify(home.members) !== JSON.stringify(detail.members)) {
+      notifyChange(true);
+      return;
+    }
     const focused = document.activeElement;
     const field = focused?.closest('form')?.dataset.homeForm;
     const value = field && focused.value;
@@ -174,7 +214,7 @@ function mountHousehold(panel, initial, isCurrent) {
       case 'accept':
       case 'reject':
         return run(() => api.post(`/api/household/requests/${id}`, { accept: homeAction === 'accept' }),
-          homeAction === 'accept' ? 'Solicitud aceptada' : 'Solicitud rechazada');
+          homeAction === 'accept' ? 'Solicitud aceptada' : 'Solicitud rechazada', homeAction === 'accept');
       case 'cancel':
         return run(() => api.del('/api/household/requests'), 'Solicitud cancelada');
       case 'restore':
@@ -194,14 +234,14 @@ function mountHousehold(panel, initial, isCurrent) {
         const member = home.members.find((entry) => entry.id === id);
         if (member && await confirmDialog({ title: 'Quitar integrante', message: `${member.name} perderá el acceso al hogar. Sus movimientos compartidos permanecerán en el historial.`,
           confirmText: 'Quitar', danger: true })) {
-          return run(() => api.del(`/api/admin/users/${id}`, { householdId }), 'Integrante retirado');
+          return run(() => api.del(`/api/admin/users/${id}`, { householdId }), 'Integrante retirado', true);
         }
       }
     }
   });
 }
 
-function householdMarkup(home) {
+function householdMarkup(home, movements) {
   const manager = ['owner', 'admin'].includes(home.role);
   const codeAvailable = home.codeExpiresAt && new Date(home.codeExpiresAt).getTime() > Date.now();
   const code = codeAvailable && invitation?.homeId === home.id &&
@@ -216,13 +256,7 @@ function householdMarkup(home) {
           : home.archived ? 'Recupera tu hogar anterior antes de solicitar acceso a otro.'
             : 'Crea un hogar o solicita unirte con un código.'}</p></div>
         ${home.id ? html`<button class="btn btn-ghost btn-sm" type="button" data-home-action="leave">Salir del hogar</button>` : ''}</div>
-      ${home.id ? html`<h3>Integrantes con cuenta</h3><ul class="household-list">
-        ${home.members.map((member) => html`<li>${person(member)}
-          ${member.id !== app.user.id && member.role !== 'owner' && (home.role === 'owner' || (manager && member.role === 'member'))
-            ? html`<div class="actions">
-                ${home.role === 'owner' ? html`<button class="btn btn-ghost btn-sm" type="button" data-home-action="${member.role === 'admin' ? 'demote' : 'promote'}" data-id="${member.id}">${member.role === 'admin' ? 'Hacer integrante' : 'Hacer administrador'}</button>` : ''}
-                <button class="btn btn-ghost btn-sm danger" type="button" data-home-action="remove" data-id="${member.id}" aria-label="Quitar a ${member.name}">Quitar</button>
-              </div>` : ''}</li>`)}</ul>` : ''}
+      ${home.id ? assignmentMembersMarkup(home, movements, manager) : ''}
       ${!home.id && !home.inactive
         ? home.archived ? html`<button class="btn btn-primary" type="button" data-home-action="restore">Recuperar mi hogar anterior</button>`
           : html`<form class="household-form" data-home-form="create"><label for="household-name">Nombre del hogar</label>

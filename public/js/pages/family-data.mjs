@@ -28,7 +28,7 @@ export function calculateFamily(movements, people, categories, { member = '', ca
   const spendingByPerson = new Map([...people].filter(([id]) => !member || String(id) === member)
     .map(([id, name]) => [id, { id, name, cents: 0 }]));
   const spendingByCategory = new Map();
-  const expenses = [];
+  const history = [];
   let spent = 0;
   let income = 0;
   let count = 0;
@@ -38,6 +38,7 @@ export function calculateFamily(movements, people, categories, { member = '', ca
     const categoryKey = movement.categoryId ?? 'uncategorized';
     if ((member && String(person) !== member) || (category && String(categoryKey) !== category)) continue;
     count++;
+    history.push(movement);
     if (movement.type === 'ingreso') {
       income += movement.cents;
       continue;
@@ -50,7 +51,6 @@ export function calculateFamily(movements, people, categories, { member = '', ca
     };
     tag.cents += movement.cents;
     spendingByCategory.set(categoryKey, tag);
-    expenses.push(movement);
   }
 
   const breakdown = (values) => [...values].sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name, 'es'))
@@ -59,6 +59,6 @@ export function calculateFamily(movements, people, categories, { member = '', ca
   return {
     spent, income, balance: income - spent, count,
     members: breakdown(spendingByPerson.values()), categories: breakdown(spendingByCategory.values()),
-    expenses: expenses.reverse(),
+    history: history.reverse(),
   };
 }
