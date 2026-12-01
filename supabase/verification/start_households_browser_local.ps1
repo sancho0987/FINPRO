@@ -93,9 +93,10 @@ create function public.finpro_fixture_version() returns text language sql stable
 $f$;
 '@
   $personalMigration = '202611300002_personal_finance.sql'
+  $onboardingMigration = '202611300001_resilient_household_onboarding.sql'
   $migrations=Get-ChildItem -LiteralPath 'supabase/migrations' -Filter '*.sql' | Sort-Object Name
   foreach ($migration in $migrations) {
-    if ($migration.Name -ge $personalMigration) { break }
+    if ($migration.Name -ge $onboardingMigration) { break }
     if ($migration.Name -eq '202611270001_shared_households.sql') {
       Invoke-Pg -c @'
 insert into auth.users (id, email, email_confirmed_at, raw_user_meta_data)
@@ -133,6 +134,7 @@ $f$;
   Write-Output 'PASS legacy movement and new attribution preserved'
   Invoke-Pg -f 'supabase/verification/shared_households_test.sql'
   Write-Output 'PASS SQL integration suite on actual Auth schema'
+  Invoke-Pg -f (Join-Path 'supabase/migrations' $onboardingMigration)
   $env:PGRST_DB_URI="postgres://authenticator:$restPass@127.0.0.1:$pgPort/postgres?sslmode=disable"
   $env:PGRST_DB_SCHEMAS='public'
   $env:PGRST_DB_ANON_ROLE='anon'
@@ -145,7 +147,7 @@ $f$;
 
   $personalBefore = @(Invoke-Pg -At -f 'supabase/verification/preflight_202611300002.sql')
   if ($personalBefore[0] -ne 'f|f|f|f|f|f') { throw 'Unexpected personal budget table before migration' }
-  & node 'supabase/verification/run_households_browser_local.cjs' $authBase $restBase $playwright $browser '--before-personal-migration'
+  & node 'supabase/verification/run_households_browser_local.cjs' $authBase $restBase $playwright $browser '--react-before-migrations'
   if ($LASTEXITCODE -ne 0) { throw 'Pre-migration browser test failed' }
 
   foreach ($migration in ($migrations | Where-Object Name -GE $personalMigration)) {
@@ -164,7 +166,7 @@ $f$;
   }
   if (!$reloadObserved) { throw 'PostgREST did not reload the personal budget schema' }
   Write-Output 'PASS migrated the running database, reloaded PostgREST and preserved anonymous denial'
-  & node 'supabase/verification/run_households_browser_local.cjs' $authBase $restBase $playwright $browser
+  & node 'supabase/verification/run_households_browser_local.cjs' $authBase $restBase $playwright $browser '--react'
   if ($LASTEXITCODE -ne 0) { throw 'Browser test failed' }
 } catch {
   Write-Output ('Local fixture log directory: ' + (Split-Path -Leaf $fixture))

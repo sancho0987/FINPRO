@@ -6,6 +6,7 @@ export interface User {
   email: string;
   role: Role;
   avatar?: unknown;
+  createdAt?: string;
 }
 
 export interface Settings {
@@ -39,6 +40,38 @@ export interface Member {
   emoji: string;
   color: string;
   avatar?: unknown;
+  accountId?: string | null;
+  accountName?: string;
+  accountGenerated?: boolean;
+  assignable?: boolean;
+}
+
+export type FinancialScope = 'personal' | 'shared';
+
+export interface Household {
+  id: string | null;
+  name: string | null;
+  role: 'owner' | 'admin' | 'member' | null;
+  inactive: boolean;
+  archived: boolean;
+  canRequest: boolean;
+  requestStatus: string | null;
+  codeExpiresAt: string | null;
+  members: Array<{ id: string; name: string; avatar?: unknown; active: boolean; role: 'owner' | 'admin' | 'member' }>;
+  requests: Array<{ id: string; name: string; avatar?: unknown }>;
+}
+
+export interface FamilyMovement {
+  id: string;
+  type: 'gasto' | 'ingreso';
+  cents: number;
+  description: string;
+  date: string;
+  categoryId: string | null;
+  memberId: string | null;
+  authorId: string | null;
+  authorName: string | null;
+  canDelete: boolean;
 }
 
 export interface Transaction {
@@ -52,14 +85,19 @@ export interface Transaction {
   categoryName?: string;
   categoryEmoji?: string;
   categoryColor?: string;
-  memberId?: string;
+  memberId?: string | null;
   memberName?: string;
   isAnt?: boolean;
   category?: Category;
   member?: Member | null;
+  visibility?: FinancialScope;
+  personalCategory?: string;
+  authorName?: string;
+  canEdit?: boolean;
 }
 
 export interface Period { year: number; month: number }
+export interface MonthlyTotal extends Period { from: string; to: string; spent: number; income: number }
 
 export interface Bootstrap {
   user: User;
@@ -79,13 +117,15 @@ export interface Summary {
   balance: number;
   budgetTotal: number;
   monthlyBudget?: number;
-  available: number;
-  pct: number;
+  categoryBudgetTotal?: number;
+  settings?: { currency: string; alertPct: number };
+  available: number | null;
+  pct: number | null;
   txCount: number;
   antTotal: number;
   antCount: number;
   byCategory: Array<Category & { spent: number }>;
   byMember?: Array<Member & { spent: number }>;
   unassigned?: { spent: number; count: number };
-  daily?: Array<{ date: string; spent: number; income: number }>;
+  daily?: Array<{ date: string; amount: number }>;
 }

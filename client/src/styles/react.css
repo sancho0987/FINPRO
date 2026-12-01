@@ -1,25 +1,26 @@
 /* Ajustes de integración: conservan los tokens y la apariencia original en componentes React. */
 .logo-mark { display: grid; place-items: center; font-weight: 800; line-height: 1; }
-.nav a > :first-child:not(span) { width: 20px; text-align: center; }
-.nav a { text-decoration: none; }
-.user-chip { margin-top: auto; }
-.user-menu-wrap { position: relative; margin-top: auto; width: 100%; }
-.user-menu-wrap .user-chip { margin-top: 0; cursor: pointer; }
-.sidebar-popover { position: absolute; left: 0; right: auto; bottom: calc(100% + 10px); z-index: 260; }
-.filters { display: grid; grid-template-columns: minmax(180px, 1.5fr) repeat(4, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
-.filters .input, .filters .select { min-height: 42px; }
-.tx-wrap { display: flex; align-items: center; gap: 8px; }
-.tx-wrap .tx { flex: 1; }
 .member-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 16px; margin-bottom: 20px; }
 .member .row-actions { margin-top: auto; padding-top: 12px; }
 .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
-.kpi dd.pos { color: var(--brand); }
-.kpi dd.neg { color: var(--danger); }
-.panel > canvas { max-height: 290px; }
 .auth-pitch > p { color: var(--text-2); font-size: 14px; line-height: 1.65; max-width: 36ch; }
 .auth-pitch .check { display: inline-grid; width: 18px; height: 18px; place-items: center; border: 1px solid color-mix(in srgb, var(--brand) 55%, transparent); border-radius: 50%; color: var(--brand); font-size: 11px; }
 .auth-card form { display: grid; gap: 2px; }
 .auth-card .form-error { display: block; margin-bottom: 10px; }
-@media (max-width: 1080px) { .user-menu-wrap { width: auto; } .sidebar-popover { left: 0; } }
-@media (max-width: 900px) { .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); } .grid-3 { grid-template-columns: 1fr; } }
-@media (max-width: 640px) { .filters { grid-template-columns: 1fr; } .auth-pitch > p { display: none; } }
+@media (max-width: 640px) { .auth-pitch > p { display: none; } }
+/* Vistas financieras en React. */
+.react-avatar { display: inline-flex; flex-shrink: 0; align-items: center; }
+.user-chip > .react-avatar { border-radius: 50%; }
+.react-shell .member-grid .row-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+
+
+.centered-actions { justify-content: center; }
+.category-total { margin-top: 14px; }
+.profile-date { font-size: 13px; }
+.category-total .swatch.selected { outline: 2px solid var(--brand); outline-offset: 2px; }
+.user-filters { grid-template-columns: minmax(180px, 2fr) 1fr 1fr; }
+.account-email { font-size: 12px; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .user-filters { grid-template-columns: 1fr 1fr; }
+  .user-filters .search { grid-column: 1 / -1; }
+}

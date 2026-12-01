@@ -60,5 +60,10 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
 
+      - name: Build the React client
+        run: |
+          npm --prefix client ci
+          npm run build
+
       - name: Run browser smoke tests
         run: npm run test:e2e

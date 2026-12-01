@@ -1,18 +1,23 @@
-import { useState } from 'react';
-import { api } from '../api';
+import { useId, useState } from 'react';
+import { Dialog } from './Dialog';
+import { api, ApiError } from '../api';
+import { personalCategories } from '../legacy/personal-categories.mjs';
 import type { PersonalFinanceSettings } from '../types';
 
-const defaultCategories = ['Alimentación', 'Transporte', 'Vivienda', 'Salud', 'Educación', 'Entretenimiento', 'Ropa', 'Servicios', 'Gastos Hormiga', 'Otros', 'Ingresos'];
+const defaultCategories = [...personalCategories.keys()];
 
-export function PersonalFinancePanel() {
+export function PersonalFinancePanel({ compact = false, onSaved }: { compact?: boolean; onSaved?: () => void }) {
+  const id = useId();
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<PersonalFinanceSettings | null>(null);
   const [names, setNames] = useState<string[]>(defaultCategories);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [saved, setSaved] = useState(false);
 
   const begin = async () => {
-    setError(''); setBusy(true);
+    setError(''); setBusy(true); setSaved(false);
     try {
       const [finance, history] = await Promise.all([
         api.get<{ settings: PersonalFinanceSettings }>('/api/personal-finance'),
@@ -20,9 +25,11 @@ export function PersonalFinancePanel() {
       ]);
       setSettings(finance.settings);
       setNames([...new Set([...defaultCategories, ...history.categories, ...finance.settings.categoryBudgets.map((entry) => entry.name)])]);
+      setUnavailable(false);
       setOpen(true);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'No se pudo cargar el presupuesto personal.');
+      if (cause instanceof ApiError && cause.code === 'DATABASE_MIGRATION_REQUIRED') setUnavailable(true);
+      else setError(cause instanceof Error ? cause.message : 'No se pudo cargar el presupuesto personal.');
     } finally { setBusy(false); }
   };
 
@@ -35,13 +42,34 @@ export function PersonalFinancePanel() {
       const result = await api.put<{ settings: PersonalFinanceSettings }>('/api/personal-finance', {
         monthlyBudget: Number(data.get('monthlyBudget') ?? 0), antLimit: Number(data.get('antLimit') ?? 0), categoryBudgets,
       });
-      setSettings(result.settings); setOpen(false);
+      setSettings(result.settings); setOpen(false); setSaved(true);
+      onSaved?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No se pudo guardar el presupuesto personal.');
     } finally { setBusy(false); }
   };
 
+  const numericProps = { className: 'input mono', type: 'number', inputMode: 'decimal', min: 0, max: 999999999999, step: 0.01, required: true } as const;
   const budget = (name: string) => settings?.categoryBudgets.find((entry) => entry.name === name)?.budget ?? 0;
-  return <section className="panel mb"><div className="panel-head"><h2>Presupuesto personal</h2></div><div className="action-row"><div><b>Movimientos privados</b><span>Administra tu presupuesto, categorías y límite de gastos hormiga.</span></div><button className="btn btn-ghost btn-sm" disabled={busy} onClick={begin}>Editar presupuesto personal</button></div>{error && !open && <p className="form-error">{error}</p>}
-    {open && settings && <div className="modal-backdrop" role="presentation"><div className="modal-card" role="dialog" aria-modal="true" aria-label="Presupuesto personal"><div className="panel-head"><h2>Presupuesto personal</h2><button className="btn btn-icon" disabled={busy} onClick={() => setOpen(false)} aria-label="Cerrar">×</button></div><form onSubmit={(event) => { event.preventDefault(); void save(event.currentTarget); }}><p className="sub">Estos valores solo aplican a tus movimientos privados.</p>{error && <p className="form-error">{error}</p>}<div className="field"><label htmlFor="personal-monthly-budget">Presupuesto mensual</label><input className="input" id="personal-monthly-budget" name="monthlyBudget" type="number" min="0" step="0.01" defaultValue={settings.monthlyBudget} required /></div><div className="field"><label htmlFor="personal-ant-limit">Límite de gasto hormiga</label><input className="input" id="personal-ant-limit" name="antLimit" type="number" min="0" step="0.01" defaultValue={settings.antLimit} required /></div><h3>Presupuesto por categoría</h3>{names.map((name) => <div className="cat-edit" key={name}><span className="nm">{name}</span><input className="input" name={`category-${name}`} type="number" min="0" step="0.01" defaultValue={budget(name)} /></div>)}<div className="actions" style={{ justifyContent: 'flex-end', marginTop: 20 }}><button className="btn btn-ghost" type="button" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button><button className="btn btn-primary" disabled={busy}>{busy ? 'Guardando…' : 'Guardar cambios'}</button></div></form></div></div>}</section>;
+  const edit = <button type="button" className={`btn btn-ghost ${compact ? '' : 'btn-sm'}`} disabled={busy} onClick={begin}>{compact ? 'Presupuesto personal' : 'Editar presupuesto personal'}</button>;
+  return <>
+    {compact ? edit : <section className="panel mb"><div className="panel-head"><h2>Presupuesto personal</h2></div><div className="action-row"><span>Presupuesto mensual, categorías y límite de gastos hormiga en COP.</span>{edit}</div></section>}
+    {saved && <p className="form-ok" role="status">Presupuesto personal guardado.</p>}
+    {error && !open && !unavailable && <p className="form-error" role="alert">{error}</p>}
+    {unavailable && <Dialog title="Presupuesto personal no disponible" busy={busy} onClose={() => setUnavailable(false)}>
+      <p className="msg">La base de datos necesita una actualización para guardar tu presupuesto personal. Puedes seguir consultando tus movimientos.</p>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions"><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setUnavailable(false)}>Cerrar</button><button type="button" className="btn btn-primary" disabled={busy} onClick={begin}>Reintentar</button></div>
+    </Dialog>}
+    {open && settings && <Dialog title="Presupuesto personal" busy={busy} onClose={() => setOpen(false)}>
+      <form onSubmit={(event) => { event.preventDefault(); void save(event.currentTarget); }}>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <div className="field"><label htmlFor={`${id}-budget`}>Presupuesto mensual (COP)</label><input {...numericProps} id={`${id}-budget`} name="monthlyBudget" defaultValue={settings.monthlyBudget} /><span className="hint">Usa 0 para tomar la suma de los presupuestos por categoría.</span></div>
+        <div className="field"><label htmlFor={`${id}-limit`}>Límite por gasto hormiga (COP)</label><input {...numericProps} id={`${id}-limit`} name="antLimit" defaultValue={settings.antLimit} /><span className="hint">Con 0, solo se cuentan los gastos de la categoría Gastos Hormiga.</span></div>
+        <h3>Presupuesto por categoría</h3>
+        {names.map((name, index) => <div className="field" key={name}><label htmlFor={`${id}-category-${index}`}>{personalCategories.get(name)?.emoji ?? '🏷️'} {name}</label><input {...numericProps} id={`${id}-category-${index}`} name={`category-${name}`} defaultValue={budget(name)} /></div>)}
+        <div className="modal-actions"><button className="btn btn-ghost" type="button" disabled={busy} onClick={() => setOpen(false)}>Cancelar</button><button className="btn btn-primary" disabled={busy}>{busy ? 'Guardando…' : 'Guardar cambios'}</button></div>
+      </form>
+    </Dialog>}
+  </>;
 }

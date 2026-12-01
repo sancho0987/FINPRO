@@ -1,15 +1,17 @@
 import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { BrowserRouter } from 'react-router-dom';
+import { lazy, Suspense } from 'react';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { AuthPage } from './components/AuthPage';
 import { AppShell } from './components/AppShell';
-import { DashboardPage } from './pages/DashboardPage';
+import { DashboardPage, Loading } from './pages/DashboardPage';
 import { TransactionsPage } from './pages/TransactionsPage';
 import { FamilyPage } from './pages/FamilyPage';
-import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { UsersPage } from './pages/UsersPage';
+
+const ReportsPage = lazy(async () => ({ default: (await import('./pages/ReportsPage')).ReportsPage }));
 
 function Protected() {
   const { loading, user } = useAuth();
@@ -20,8 +22,15 @@ function Protected() {
 }
 
 function AdminRoute() {
-  const { user } = useAuth();
+  const { user, sharedHouseholds, householdId } = useAuth();
+  if (sharedHouseholds && !householdId) return <Navigate to="/familia" replace />;
   return user?.role === 'admin' ? <UsersPage /> : <Navigate to="/dashboard" replace />;
+}
+
+function LegacyEntry() {
+  const { hash } = useLocation();
+  const target = hash.match(/^#\/?(dashboard|gastos|familia|reportes|config|perfil|usuarios)(\?.*)?$/);
+  return <Navigate to={target ? `/${target[1]}${target[2] ?? ''}` : '/dashboard'} replace />;
 }
 
 export function App() {
@@ -33,12 +42,12 @@ export function App() {
         <Route path="/forgot" element={<AuthPage mode="forgot" />} />
         <Route path="/reset" element={<AuthPage mode="reset" />} />
         <Route element={<Protected />}>
-          <Route path="/" element={<Navigate to="/dashboard" replace />} />
-          <Route path="/app" element={<Navigate to="/dashboard" replace />} />
+          <Route path="/" element={<LegacyEntry />} />
+          <Route path="/app" element={<LegacyEntry />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/gastos" element={<TransactionsPage />} />
           <Route path="/familia" element={<FamilyPage />} />
-          <Route path="/reportes" element={<ReportsPage />} />
+          <Route path="/reportes" element={<Suspense fallback={<Loading />}><ReportsPage /></Suspense>} />
           <Route path="/config" element={<SettingsPage />} />
           <Route path="/perfil" element={<ProfilePage />} />
           <Route path="/usuarios" element={<AdminRoute />} />

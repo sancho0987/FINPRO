@@ -82,6 +82,11 @@ async function run() {
       }
       return status < 300 ? response.json() : null;
     };
+    if (mode === '--react' || mode === '--react-before-migrations') {
+      const verifyReactFinance = require('./react_finance_scenarios.cjs');
+      await verifyReactFinance({ a, b, origin, suffix, password, request, beforeMigration: mode === '--react-before-migrations' });
+      return;
+    }
     const heading = (page, name) => page.getByRole('heading', { level: 1, name, exact: true }).waitFor();
     const open = async (page, route, title) => {
       await page.goto(`${origin}/app#/${route}`);

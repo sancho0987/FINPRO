@@ -165,6 +165,8 @@ El [ejecutor local](supabase/verification/run_shared_households_local.cjs) usa P
 
 Para ejecutar la prueba de navegador en Windows, el [lanzador local](supabase/verification/start_households_browser_local.ps1) acepta los binarios de PostgreSQL 17.12, GoTrue, PostgREST y Chrome o Edge. Crea un clúster vacío, levanta los servicios en loopback, instala las migraciones en ese clúster y abre dos sesiones separadas de navegador. Usa confirmación automática del correo como parte de la prueba. Los procesos se detienen al finalizar.
 
+Compila el cliente con `npm run build` antes de ejecutar el lanzador. La prueba abre la interfaz React antes y después de aplicar las dos migraciones.
+
 ```powershell
 npm.cmd install --prefix node_modules/.finpro-e2e-browser --no-audit --no-fund playwright-core
 pwsh -NoProfile -File supabase/verification/start_households_browser_local.ps1 `
