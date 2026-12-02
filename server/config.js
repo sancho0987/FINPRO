@@ -48,7 +48,7 @@ const config = {
   isProd,
   isTest: nodeEnv === 'test',
   root,
-  publicDir: path.join(root, 'public'),
+  clientDistDir: path.join(root, 'client', 'dist'),
   port: int(env.PORT, 3000),
   appUrl: (env.APP_URL || env.RENDER_EXTERNAL_URL || `http://localhost:${int(env.PORT, 3000)}`).replace(/\/+$/, ''),
   databasePath: env.DATABASE_PATH === ':memory:' ? ':memory:' : path.resolve(root, env.DATABASE_PATH || './data/finpro.db'),

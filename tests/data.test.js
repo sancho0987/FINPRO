@@ -278,6 +278,10 @@ describe('Configuración y reportes', () => {
     assert.equal(s.period.from, '2026-10-15');
     assert.equal(s.period.to, '2026-11-14');
     assert.equal(s.spent, 3000);
+    await a.get('/api/reports/family?year=2026&month=9').expect(409);
+    await a.get('/api/reports/summary?year=2026&month=9&visibility=shared').expect(409);
+    await a.get('/api/transactions?visibility=shared').expect(409);
+    await a.get('/api/data/export.json?visibility=shared').expect(409);
   });
 
   test('el presupuesto mensual global sustituye el total de categorías para alertas y disponible', async () => {

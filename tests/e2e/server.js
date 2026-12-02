@@ -1,23 +1,10 @@
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-
-const databasePath = path.join(__dirname, '..', '..', 'data', 'e2e.db');
-for (const suffix of ['', '-wal', '-shm']) {
-  const target = databasePath + suffix;
-  if (fs.existsSync(target)) fs.unlinkSync(target);
-}
-
-// La SPA construida se sirve durante las pruebas de navegador. No usamos NODE_ENV=test
-// porque ese modo omite intencionalmente los archivos estáticos del cliente.
-process.env.NODE_ENV = 'development';
-process.env.DATABASE_PATH = databasePath;
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_PATH = ':memory:';
 process.env.BCRYPT_ROUNDS = '4';
 process.env.PORT = '4173';
-// Evita que las credenciales locales de .env conecten la suite a Supabase.
-process.env.SUPABASE_URL = '';
-process.env.SUPABASE_ANON_KEY = '';
+process.env.RATE_LIMIT_REDIS_URL = ' '; 
 
 const { createApp } = require('../../server/app');
 const auth = require('../../server/services/authService');

@@ -1,12 +1,11 @@
 'use strict';
 const path = require('path');
-const fs = require('fs');
 const express = require('express');
 const cookieParser = require('cookie-parser');
 const config = require('./config');
 const { getDb } = require('./db');
 const { helmetMw, csrfGuard, apiLimiter } = require('./middleware/security');
-const { pageAuth, redirectIfLoggedIn } = require('./middleware/auth');
+const { pageAuth } = require('./middleware/auth');
 const { notFoundApi, errorHandler } = require('./middleware/errors');
 const { requestContext } = require('./middleware/requestContext');
 const sessions = require('./models/sessions');
@@ -19,11 +18,6 @@ function createApp() {
   }
 
   const app = express();
-  const clientDir = path.join(config.root, 'client', 'dist');
-  const clientIndex = path.join(clientDir, 'index.html');
-  // Fuera de pruebas, un build presente siempre es la SPA activa. Esto hace que
-  // `npm run build && npm start` funcione también cuando NODE_ENV no fue definido.
-  const hasClientBuild = !config.isTest && fs.existsSync(clientIndex);
   app.disable('x-powered-by');
   if (config.trustProxy) app.set('trust proxy', config.trustProxy);
 
@@ -45,38 +39,30 @@ function createApp() {
   app.use('/vendor/fonts/sora', express.static(path.join(nm, '@fontsource', 'sora'), { index: false, maxAge: '30d' }));
   app.use('/vendor/fonts/dm-mono', express.static(path.join(nm, '@fontsource', 'dm-mono'), { index: false, maxAge: '30d' }));
 
-  // ── Páginas ──
-  app.get('/', (req, res) => res.redirect('/app'));
+  // ── Cliente React ──
+  // Vite writes the only browser application to client/dist. Static OAuth is
+  // kept as a small token-safe handoff page inside client/public.
+  const clientIndex = path.join(config.clientDistDir, 'index.html');
+  app.get('/', (_req, res) => res.redirect('/dashboard'));
   app.get('/app', pageAuth(), (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
-    res.sendFile(hasClientBuild ? clientIndex : path.join(config.publicDir, 'app.html'));
+    res.sendFile(clientIndex);
   });
-  app.get('/login', redirectIfLoggedIn, (req, res) => res.sendFile(hasClientBuild ? clientIndex : path.join(config.publicDir, 'login.html')));
-  app.get('/register', redirectIfLoggedIn, (req, res) => res.sendFile(hasClientBuild ? clientIndex : path.join(config.publicDir, 'register.html')));
-  app.get('/forgot', (req, res) => res.sendFile(hasClientBuild ? clientIndex : path.join(config.publicDir, 'forgot.html')));
-  app.get('/reset', (req, res) => res.sendFile(hasClientBuild ? clientIndex : path.join(config.publicDir, 'reset.html')));
-  // Compatibilidad con enlaces históricos: cuando React está construido, las
-  // rutas .html también entregan la SPA, evitando dos interfaces distintas.
-  app.get('/login.html', redirectIfLoggedIn, (req, res) => res.sendFile(hasClientBuild ? clientIndex : path.join(config.publicDir, 'login.html')));
-  app.get('/register.html', redirectIfLoggedIn, (req, res) => res.sendFile(hasClientBuild ? clientIndex : path.join(config.publicDir, 'register.html')));
-  app.get('/forgot.html', (req, res) => res.sendFile(hasClientBuild ? clientIndex : path.join(config.publicDir, 'forgot.html')));
-  app.get('/reset.html', (req, res) => res.sendFile(hasClientBuild ? clientIndex : path.join(config.publicDir, 'reset.html')));
-
-  if (hasClientBuild) app.use(express.static(clientDir, { index: false, maxAge: '1h' }));
-  if (fs.existsSync(config.publicDir)) {
-    app.use(express.static(config.publicDir, { index: false, maxAge: config.isProd ? '1h' : 0, extensions: ['html'] }));
+  for (const [legacy, canonical] of [['/login.html', '/login'], ['/register.html', '/register'], ['/forgot.html', '/forgot'], ['/reset.html', '/reset']]) {
+    app.get(legacy, (_req, res) => res.redirect(308, canonical));
   }
+  app.get('/oauth-callback.html', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.sendFile(path.join(config.clientDistDir, 'oauth-callback.html'));
+  });
 
-  // El fallback se limita a navegación HTML: los estáticos y la API conservan sus 404.
-  if (hasClientBuild) {
-    app.get(/.*/, (req, res, next) => {
-      if (!req.accepts('html') || path.extname(req.path)) return next();
-      res.setHeader('Cache-Control', 'no-store');
-      res.sendFile(clientIndex);
-    });
-  }
-
-  app.use((_req, res) => res.status(404).type('text').send('No encontrado.'));
+  app.use(express.static(config.clientDistDir, { index: false, maxAge: config.isProd ? '1h' : 0 }));
+  app.use((req, res, next) => {
+    if (!['GET', 'HEAD'].includes(req.method)) return next();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.sendFile(clientIndex);
+  });
   app.use(errorHandler);
   return app;
 }

@@ -56,6 +56,26 @@ test('Google OAuth conserva un destino local y usa estado ligado a una cookie ht
   }
 });
 
+test('Google OAuth conserva el enlace de invitación relativo completo', () => {
+  const target = '/familia?invite=ABCDEFGHJK';
+  const original = { enabled: config.googleLoginEnabled, url: config.supabaseUrl, appUrl: config.appUrl };
+  try {
+    config.googleLoginEnabled = true;
+    config.supabaseUrl = 'https://project.supabase.co';
+    config.appUrl = 'https://finpro.example';
+    const res = makeResponse();
+    beginGoogle({ query: { next: target } }, res);
+    const saved = decodeOAuthState(res.cookies.find((entry) => entry.name === GOOGLE_OAUTH_COOKIE).value);
+    assert.equal(safeNext(target), target);
+    assert.equal(saved?.next, target);
+    assert.match(saved?.state || '', /^.{20,}$/);
+  } finally {
+    config.googleLoginEnabled = original.enabled;
+    config.supabaseUrl = original.url;
+    config.appUrl = original.appUrl;
+  }
+});
+
 test('OAuth local follows the Vite host while production remains tied to APP_URL', () => {
   const original = { appUrl: config.appUrl, isProd: config.isProd };
   try {
@@ -73,12 +93,14 @@ test('OAuth local follows the Vite host while production remains tied to APP_URL
 
 test('Google OAuth rechaza destinos externos y completa solo si el estado coincide', async (t) => {
   const originalFetch = globalThis.fetch;
-  const original = { url: config.supabaseUrl };
+  const original = { url: config.supabaseUrl, enabled: config.googleLoginEnabled };
   t.after(() => {
     globalThis.fetch = originalFetch;
+    config.googleLoginEnabled = original.enabled;
     config.supabaseUrl = original.url;
   });
   config.supabaseUrl = 'https://project.supabase.co';
+  config.googleLoginEnabled = true;
   const cookie = Buffer.from(JSON.stringify({ state: 'a'.repeat(32), next: safeNext('https://attacker.example') })).toString('base64url');
   const res = makeResponse();
   globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ id: 'user-1', email: 'google@example.test' }) });
@@ -96,14 +118,17 @@ test('Google OAuth rechaza destinos externos y completa solo si el estado coinci
   );
 });
 
-test('Google OAuth no acepta una respuesta cuando el estado no coincide', async () => {
+test('Google OAuth no acepta una respuesta cuando el estado no coincide', async (t) => {
+  const wasEnabled = config.googleLoginEnabled;
+  t.after(() => { config.googleLoginEnabled = wasEnabled; });
+  config.googleLoginEnabled = true;
   const cookie = Buffer.from(JSON.stringify({ state: 'a'.repeat(32), next: '/app' })).toString('base64url');
   await assert.rejects(
     completeGoogle(
       { cookies: { [GOOGLE_OAUTH_COOKIE]: cookie }, valid: { body: { state: 'b'.repeat(32), accessToken: 'x'.repeat(30), refreshToken: 'y'.repeat(30) } } },
       makeResponse()
     ),
-    (error) => error.status === 403
+    (error) => error.status === 403 && /validar/.test(error.message)
   );
 });
 

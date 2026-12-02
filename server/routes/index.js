@@ -55,17 +55,19 @@ api.put('/members/:id', validate('body', S.member), memC.update);
 api.patch('/members/:id/avatar', validate('body', S.avatar), memC.updateAvatar);
 api.delete('/members/:id', memC.remove);
 
-api.get('/transactions', validate('query', S.txQuery), txC.list);
-api.get('/transactions/export.csv', validate('query', S.txQuery), txC.exportCsv);
+api.get('/transactions', validate('query', S.financialTxQuery), repC.requirePersonalScope, txC.list);
+api.get('/transactions/export.csv', validate('query', S.financialTxQuery), repC.requirePersonalScope, txC.exportCsv);
 api.post('/transactions', validate('body', S.transaction), txC.create);
 api.get('/transactions/:id', txC.get);
 api.put('/transactions/:id', validate('body', S.transaction), txC.update);
 api.delete('/transactions/:id', txC.remove);
 
-api.get('/reports/summary', validate('query', S.periodQuery), repC.summary);
-api.get('/reports/monthly', validate('query', S.periodQuery), repC.monthly);
+api.get('/reports/summary', validate('query', S.financialPeriodQuery), repC.summary);
+api.get('/reports/family', validate('query', S.periodQuery), repC.family);
+api.get('/reports/monthly', validate('query', S.financialPeriodQuery), repC.monthly);
+api.get('/reports/export', validate('query', S.reportExportQuery), repC.exportPeriod);
 
-api.get('/data/export.json', dataC.exportJson);
+api.get('/data/export.json', validate('query', S.financialScope), repC.requirePersonalScope, dataC.exportJson);
 api.post('/data/demo', dataC.demo);
 api.post('/data/wipe', validate('body', S.auth.confirmPassword), dataC.wipe);
 

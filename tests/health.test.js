@@ -30,3 +30,20 @@ test('la comprobación de Supabase propaga fallos de la consulta ligera', async 
   };
   await assert.rejects(() => checkSupabase(client), /database unavailable/);
 });
+
+test('health comprueba que PostgreSQL responde sin requerir acceso anónimo a perfiles', async () => {
+  const client = {
+    from: (table) => {
+      assert.equal(table, 'profiles');
+      return {
+        select: () => ({
+          limit: async (rows) => {
+            assert.equal(rows, 0);
+            return { error: { code: '42501' } };
+          },
+        }),
+      };
+    },
+  };
+  await checkSupabase(client);
+});

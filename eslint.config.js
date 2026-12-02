@@ -11,8 +11,6 @@ module.exports = [
       'data/**',
       'legacy/**',
       'FINPRO.html',
-      // Cambios locales pendientes: se reincorporan al formato al confirmarlos.
-      'public/js/app.js',
     ],
   },
   js.configs.recommended,
@@ -22,12 +20,16 @@ module.exports = [
     },
   },
   {
-    files: ['server/**/*.js', 'tests/**/*.js', 'eslint.config.js', 'playwright.config.js'],
+    files: ['server/**/*.js', 'tests/**/*.js', 'supabase/verification/*.cjs', 'eslint.config.js', 'playwright.config.js'],
     languageOptions: { globals: globals.node },
     rules: { 'no-console': 'off' },
   },
   {
-    files: ['public/**/*.js', 'client/public/**/*.js'],
+    files: ['supabase/verification/run_households_browser_local.cjs'],
+    languageOptions: { globals: { window: 'readonly', document: 'readonly', getComputedStyle: 'readonly', MouseEvent: 'readonly' } },
+  },
+  {
+    files: ['client/src/legacy/**/*.{js,mjs}', 'client/public/**/*.js'],
     languageOptions: { globals: { ...globals.browser, Chart: 'readonly' } },
   },
 ];

@@ -47,7 +47,7 @@ const pageAuth =
   (req, res, next) => {
     if (config.useSupabase) return require('../supabase/session').pageSupabaseAuth(req, res, next, adminOnly);
     const s = loadSession(req);
-    if (!s) return res.redirect('/login.html?next=' + encodeURIComponent(req.path));
+    if (!s) return res.redirect('/login?next=' + encodeURIComponent(req.path));
     if (adminOnly && s.user.role !== 'admin') return res.redirect('/app');
     req.user = users.publicUser(s.user);
     next();

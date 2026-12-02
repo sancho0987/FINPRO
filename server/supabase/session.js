@@ -113,7 +113,7 @@ async function requireSupabaseAuth(req, res, next) {
 async function pageSupabaseAuth(req, res, next, adminOnly = false) {
   try {
     const session = await loadSupabaseSession(req, res);
-    if (!session) return res.redirect('/login.html?next=' + encodeURIComponent(req.originalUrl || req.path));
+    if (!session) return res.redirect('/login?next=' + encodeURIComponent(req.originalUrl || req.path));
     if (adminOnly && req.user.role !== 'admin') return res.redirect('/app');
     next();
   } catch (error) {

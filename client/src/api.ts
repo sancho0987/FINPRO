@@ -49,6 +49,20 @@ async function request<T>(method: string, path: string, body?: unknown, options:
   return data as T;
 }
 
+async function download(path: string, params?: Record<string, string | number | boolean | undefined | null>) {
+  const response = await fetch(path + query(params), { credentials: 'same-origin', headers: { 'X-Requested-With': 'FINPRO' } });
+  if (!response.ok) {
+    const data = await response.json().catch(() => null);
+    throw new ApiError(response.status, data?.error?.code ?? 'EXPORT_ERROR', data?.error?.message ?? 'No se pudo preparar la descarga.');
+  }
+  const contentDisposition = response.headers.get('content-disposition') ?? '';
+  const filename = /filename="?([^";]+)"?/i.exec(contentDisposition)?.[1] ?? 'finpro-reporte';
+  const url = URL.createObjectURL(await response.blob());
+  const link = document.createElement('a');
+  link.href = url; link.download = filename; document.body.append(link); link.click(); link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+}
+
 export const api = {
   get: <T>(path: string, params?: Record<string, string | number | boolean | undefined | null>, options?: RequestOptions) =>
     request<T>('GET', path + query(params), undefined, options),
@@ -56,5 +70,6 @@ export const api = {
   put: <T>(path: string, body: unknown, options?: RequestOptions) => request<T>('PUT', path, body, options),
   patch: <T>(path: string, body: unknown, options?: RequestOptions) => request<T>('PATCH', path, body, options),
   del: <T>(path: string, body?: unknown, options?: RequestOptions) => request<T>('DELETE', path, body, options),
+  download,
   url: (path: string, params?: Record<string, string | number | boolean | undefined | null>) => path + query(params),
 };

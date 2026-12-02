@@ -12,16 +12,26 @@ export const previousPeriod = (period: Period, delta: number): Period => {
 };
 
 export const periodLabel = (period: Period, cutoffDay = 1) => {
-  const first = new Date(period.year, period.month, 1);
-  const month = new Intl.DateTimeFormat('es-CO', { month: 'long', year: 'numeric' }).format(first);
-  return cutoffDay === 1 ? month[0].toUpperCase() + month.slice(1) : `${month[0].toUpperCase() + month.slice(1)} · corte ${cutoffDay}`;
+  const { year, month } = period;
+  const first = new Date(year, month, cutoffDay);
+  if (cutoffDay === 1) {
+    const name = new Intl.DateTimeFormat('es-CO', { month: 'long' }).format(first);
+    return `${name[0].toUpperCase()}${name.slice(1)} ${year}`;
+  }
+  const shortDate = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short' });
+  return `${shortDate.format(first)} – ${shortDate.format(new Date(year, month + 1, cutoffDay - 1))}`;
 };
 
-export const money = (value: number, currency = 'COP') =>
-  new Intl.NumberFormat('es-CO', { style: 'currency', currency, maximumFractionDigits: 0 }).format(value || 0);
+export const money = (value: number, currency = 'COP', signed = false) => {
+  const number = Number(value) || 0;
+  const amount = new Intl.NumberFormat('es-CO', { style: 'currency', currency, minimumFractionDigits: 0, maximumFractionDigits: 2 }).format(Math.abs(number));
+  return (number < 0 ? '−' : signed ? '+' : '') + amount;
+};
+export const dateLabel = (date: string, options: Intl.DateTimeFormatOptions = { day: 'numeric', month: 'short', year: 'numeric' }) =>
+  new Intl.DateTimeFormat('es-CO', { ...options, timeZone: 'UTC' }).format(new Date(date.slice(0, 10) + 'T00:00:00Z')); 
 export const today = () => new Date().toLocaleDateString('en-CA');
 export const periodQuery = (period: Period) => ({ year: period.year, month: period.month });
-export const periodRange = (period: Period, settings: Settings) => {
+export const periodRange = (period: Period, settings: Pick<Settings, 'cutoffDay'>) => {
   const start = new Date(period.year, period.month, settings.cutoffDay);
   const end = new Date(period.year, period.month + 1, settings.cutoffDay - 1);
   return { from: start.toLocaleDateString('en-CA'), to: end.toLocaleDateString('en-CA') };

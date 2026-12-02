@@ -7,3 +7,4 @@ playwright-report/
 test-results/
 data/e2e.db*
 .DS_Store
+supabase/.temp/

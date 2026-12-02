@@ -114,7 +114,7 @@ describe('Login, sesión y logout', () => {
   test('páginas privadas redirigen a login sin sesión', async () => {
     const res = await request(app).get('/app');
     assert.equal(res.status, 302);
-    assert.match(res.headers.location, /^\/login\.html/);
+    assert.match(res.headers.location, /^\/login\?/);
   });
 });
 
