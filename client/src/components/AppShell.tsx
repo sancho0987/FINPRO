@@ -11,6 +11,7 @@ import { Icon } from './Icon';
 const navigation = [
   ['/dashboard', 'home', 'Resumen'],
   ['/gastos', 'receipt', 'Movimientos'],
+  ['/deudas', 'wallet', 'Deudas'],
   ['/familia', 'users', 'Familia'],
   ['/reportes', 'chart', 'Reportes'],
 ] as const;
@@ -26,7 +27,7 @@ export function AppShell() {
   const menuRef = useRef<HTMLDivElement>(null);
   const themeIcon = theme === 'dark' ? 'sun' : 'moon';
   const themeLabel = theme === 'dark' ? 'Tema claro' : 'Tema oscuro';
-  const periodVisible = navigation.some(([to]) => to === pathname)
+  const periodVisible = pathname !== '/deudas' && navigation.some(([to]) => to === pathname)
     && (pathname !== '/familia' || (sharedHouseholds && !!householdId));
 
   useLayoutEffect(() => {

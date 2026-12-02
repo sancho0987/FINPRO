@@ -13,6 +13,8 @@ const { defaults: personalDefaults, personalSummary, personalCategory, isPersona
 const { calculateHouseholdSettlement } = require('../services/householdSettlement');
 const { isRecurringAppliedForPeriod } = require('../services/recurringExpenses');
 const { registerHouseholdRoutes, requireHousehold, requireCurrentHousehold, householdTarget } = require('./households');
+const { registerDebtRoutes } = require('../routes/debts');
+const { debtConflict, debtNotFound, paymentNotFound, computeCardCycleDates, monthlyPaymentDate, scheduleKey, installmentPlan } = require('../services/debts');
 
 const defaultSettings = { name: 'Mi Familia', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 3000000 };
 const canManage = (req) => ['owner', 'admin'].includes(req.membershipRole);
@@ -70,6 +72,14 @@ function personalSettingsMissing(error) {
 }
 const personalSettingsUnavailable = () => new AppError(503, 'DATABASE_MIGRATION_REQUIRED',
   'Guardar el presupuesto personal requiere la migración de finanzas personales.');
+const paymentSchedulesUnavailable = (error) => ['42P01', 'PGRST205'].includes(error?.code)
+  || /personal_payment_schedules/i.test(error?.message || '');
+const requirePaymentSchedules = (result, message) => {
+  if (paymentSchedulesUnavailable(result.error)) {
+    throw new AppError(503, 'DATABASE_MIGRATION_REQUIRED', 'Configurar fechas de tarjetas requiere aplicar la migración de fechas de pago.');
+  }
+  return check(result, message);
+};
 
 function personalSettingsDto(row) {
   if (!row) return personalDefaults;
@@ -257,6 +267,8 @@ async function decorateTransactions(req, rows, antLimit) {
       id: t.id, type: t.type, amount: fromCents(t.amount_cents), description: t.description, note: t.note || '', date: t.date,
       categoryId: t.category_id, memberId: t.family_member_id,
       visibility: personal ? 'personal' : 'shared', personalCategory: t.personal_category || '',
+      ...(personal ? { paymentMethod: t.payment_method ?? null, paymentEntity: t.payment_entity ?? null,
+        debtPaymentDay: t.debt_payment_day ?? null, debtId: t.debt_id ?? null } : {}),
       authorId: t.created_by, authorName: t.creator_name,
       canEdit: t.created_by === req.user.id || (!personal && canManage(req)),
       category: c ? { id: c.id, name: c.name, emoji: c.emoji, color: c.color } : null,
@@ -397,10 +409,18 @@ async function updateSupabaseTransaction(req, id, body, existing) {
         p_source_type: existing.type,
         p_personal_category: personal ? body.personalCategory || null : null,
       } : {}),
+      ...(personal && body.paymentMethod !== undefined ? {
+        p_payment_method: body.paymentMethod,
+        p_payment_entity: body.paymentEntity ?? null,
+        p_set_payment_details: true,
+        p_debt_payment_day: body.debtPaymentDay ?? null,
+      } : {}),
     });
     if (scoped && result.error?.code === 'P0002') {
       throw conflict('El movimiento cambió o ya no está disponible. Recarga la lista.');
     }
+    const debtError = debtConflict(result.error?.message);
+    if (debtError) throw debtError;
     check(result, 'No se pudo actualizar el movimiento.');
     return;
   }
@@ -411,6 +431,116 @@ async function updateSupabaseTransaction(req, id, body, existing) {
   }).eq('id', id).eq('household_id', req.householdId);
   const updated = check(await query.select('id').maybeSingle(), 'No se pudo actualizar el movimiento.');
   if (!updated) throw conflict('El movimiento cambió o ya no está disponible. Recarga la lista.');
+}
+
+function personalDebtStore(req) {
+  const { supabase, user } = req;
+  const debts = () => supabase.from('personal_debts');
+  const ownedDebt = (id) => debts().select('*').eq('user_id', user.id).eq('id', id);
+  const find = async (id) => {
+    const debt = check(await ownedDebt(id).maybeSingle(), 'No se pudo cargar la deuda.');
+    if (!debt) throw debtNotFound();
+    return debt;
+  };
+  const readPages = async (query, message) => {
+    const items = [];
+    const pageSize = 500;
+    for (let offset = 0; ; offset += pageSize) {
+      const rows = check(await query().range(offset, offset + pageSize - 1), message);
+      items.push(...rows);
+      if (rows.length < pageSize) return items;
+    }
+  };
+  const paymentRpc = async (name, args, message) => {
+    const result = await supabase.rpc(name, args).single();
+    if (result.error?.code === 'P0002') {
+      throw result.error.message === 'DEBT_PAYMENT_NOT_FOUND' ? paymentNotFound() : debtNotFound();
+    }
+    const debtError = debtConflict(result.error?.message);
+    if (debtError) throw debtError;
+    return check(result, message);
+  };
+
+  return {
+    list: () => readPages(() => debts().select('*').eq('user_id', user.id)
+      .order('occurred_on', { ascending: false }).order('id', { ascending: false }), 'No se pudieron cargar las deudas.'),
+    installments: (id) => readPages(() => {
+      let query = supabase.from('personal_debt_installments').select('*').eq('user_id', user.id).order('due_on').order('installment_number');
+      if (id !== undefined) query = query.eq('debt_id', id);
+      return query;
+    }, 'No se pudieron cargar las cuotas.'),
+    entities: async () => check(await supabase.rpc('get_personal_payment_entities'), 'No se pudieron cargar las entidades.'),
+    schedules: async () => {
+      const result = await supabase.from('personal_payment_schedules').select('*').eq('user_id', user.id).order('entity_name');
+      // The debts page remains usable while a rolling deployment awaits its
+      // additive migration; saving a schedule still reports the exact action.
+      if (paymentSchedulesUnavailable(result.error)) return [];
+      return check(result, 'No se pudieron cargar las fechas de pago.');
+    },
+    saveSchedule: async (body) => requirePaymentSchedules(await supabase.from('personal_payment_schedules').upsert({
+      user_id: user.id, entity_name: body.entityName, payment_method: body.paymentMethod,
+      cutoff_day: body.cutoffDay ?? null, payment_day: body.paymentDay,
+      updated_at: new Date().toISOString(),
+    }, { onConflict: 'user_id,entity_key,payment_method' }).select('*').single(), 'No se pudieron guardar las fechas de pago.'),
+    removeSchedule: async (name) => {
+      const key = String(name).trim().toLocaleLowerCase('es');
+      requirePaymentSchedules(await supabase.from('personal_payment_schedules').delete().eq('user_id', user.id).eq('entity_key', key), 'No se pudieron eliminar las fechas de la tarjeta.');
+    },
+    create: async (body) => {
+      const debt = check(await debts().insert({
+        user_id: user.id, description: body.description, entity_name: body.entityName, payment_method: body.paymentMethod,
+        original_amount_cents: toCents(body.amount), occurred_on: body.occurredOn, note: body.note, payment_day: body.paymentDay,
+      }).select('*').single(), 'No se pudo crear la deuda.');
+      if (!body.firstInstallmentDueOn) return debt;
+      const plan = installmentPlan(Number(debt.original_amount_cents), body.installmentCount, body.firstInstallmentDueOn);
+      await paymentRpc('configure_personal_debt_installments', { p_debt_id: debt.id, p_plan: plan }, 'No se pudo guardar el calendario de cuotas.');
+      return find(debt.id);
+    },
+    async configureForExpense(expenseId, body) {
+      if (!['credit', 'credit_card'].includes(body.paymentMethod)) return null;
+      const debt = check(await debts().select('*').eq('user_id', user.id).eq('expense_id', expenseId).maybeSingle(), 'No se pudo cargar la deuda.');
+      if (!debt) return null;
+      const schedules = await this.schedules();
+      const schedule = schedules.find((item) => scheduleKey(item.entity_name, item.payment_method) === scheduleKey(body.paymentEntity, body.paymentMethod));
+      const dueOn = body.firstInstallmentDueOn || (body.paymentMethod === 'credit_card' && schedule?.cutoff_day
+        ? computeCardCycleDates(body.date, schedule.cutoff_day, schedule.payment_day).dueDate
+        : monthlyPaymentDate(body.date, body.debtPaymentDay ?? schedule?.payment_day));
+      if (!dueOn) return null;
+      const plan = installmentPlan(Number(debt.original_amount_cents), body.installmentCount, dueOn);
+      return paymentRpc('configure_personal_debt_installments', { p_debt_id: debt.id, p_plan: plan }, 'No se pudo guardar el calendario de cuotas.');
+    },
+    async updatePaymentDay(id, paymentDay) {
+      const debt = await find(id);
+      if (debt.payment_method !== 'credit' && debt.expense_id !== null) throw conflict('Esta fecha solo se puede definir para créditos o deudas manuales.');
+      const updated = check(await debts().update({ payment_day: paymentDay }).eq('id', id).eq('user_id', user.id).select('*').maybeSingle(), 'No se pudo actualizar el día de pago.');
+      if (!updated) throw debtNotFound();
+      return updated;
+    },
+    async payments(id) {
+      await find(id);
+      return readPages(() => supabase.from('personal_debt_payments').select('*').eq('debt_id', id).eq('user_id', user.id)
+        .order('paid_on', { ascending: false }).order('created_at', { ascending: false })
+        .order('id', { ascending: false }), 'No se pudieron cargar los abonos.');
+    },
+    async installmentCalendar(id) {
+      await find(id);
+      return this.installments(id);
+    },
+    recordPayment: (id, body) => paymentRpc('record_personal_debt_payment', {
+      p_debt_id: id, p_amount_cents: toCents(body.amount), p_paid_on: body.paidOn,
+      p_payment_method: body.paymentMethod, p_note: body.note, p_full: body.full,
+    }, 'No se pudo registrar el abono.'),
+    removePayment: (id, paymentId) => paymentRpc('delete_personal_debt_payment', {
+      p_debt_id: id, p_payment_id: paymentId,
+    }, 'No se pudo eliminar el abono.'),
+    async remove(id) {
+      const debt = await find(id);
+      if (debt.expense_id !== null) throw debtConflict('DEBT_LINKED_EXPENSE');
+      const removed = check(await debts().delete().eq('id', id).eq('user_id', user.id)
+        .is('expense_id', null).select('id').maybeSingle(), 'No se pudo eliminar la deuda.');
+      if (!removed) throw debtNotFound();
+    },
+  };
 }
 
 async function categoryRows(req, cfg, periodStart) {
@@ -639,6 +769,7 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
   registerHouseholdRoutes(router);
   router.use(['/settings', '/categories', '/members', '/reports/family', '/admin', '/data/wipe', '/household/contributions', '/household/recurring'], requireHousehold);
   router.get('/bootstrap', bootstrap);
+  registerDebtRoutes(router, personalDebtStore, z.uuid());
   router.get('/personal-finance', async (req, res) => {
     res.json({ settings: await personalSettings(req, { requireStorage: true }) });
   });
@@ -854,6 +985,26 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     res.json({ member: { id: m.id, name: m.name, role: m.role, emoji: m.emoji, color: m.color, avatar: m.avatar || {} } });
   });
   router.patch('/members/:id/avatar', validate('body', S.avatar), async (req, res) => {
+    const member = check(
+      await req.supabase
+        .from('family_members')
+        .select('id,account_id')
+        .eq('household_id', req.householdId)
+        .eq('id', req.params.id)
+        .maybeSingle(),
+      'No se pudo cargar el integrante.'
+    );
+    if (!member) throw notFound('Miembro no encontrado.');
+    if (member.account_id) {
+      if (member.account_id !== req.user.id) {
+        throw forbidden('El avatar de una cuenta vinculada solo puede cambiarlo esa persona desde Mi perfil.');
+      }
+      const updated = check(
+        await req.supabase.from('profiles').update({ avatar: req.valid.body }).eq('id', req.user.id).select('avatar').single(),
+        'No se pudo guardar tu avatar.'
+      );
+      return res.json({ member: { id: member.id, avatar: updated.avatar } });
+    }
     const m = check(
       await req.supabase
         .from('family_members')
@@ -931,7 +1082,10 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     const table = b.type === 'ingreso' ? 'incomes' : 'expenses';
     const row = check(await req.supabase.from(table).insert({ household_id: personal ? null : req.householdId, category_id: b.categoryId || null,
       family_member_id: memberId ?? null, ...(personal ? { personal_category: b.personalCategory || null } : {}),
+      ...(personal && b.paymentMethod !== undefined ? { payment_method: b.paymentMethod, payment_entity: b.paymentEntity,
+        debt_payment_day: b.debtPaymentDay ?? null, installment_count: b.installmentCount ?? 1 } : {}),
       created_by: req.user.id, amount_cents: toCents(b.amount), description: b.description, note: b.note || '', occurred_on: b.date }).select('id').single(), 'No se pudo crear el movimiento.');
+    if (personal && ['credit', 'credit_card'].includes(b.paymentMethod)) await personalDebtStore(req).configureForExpense(row.id, b);
     res.status(201).json({ transaction: await oneTransaction(req, row.id) });
   });
   router.put('/transactions/:id', validate('body', S.supabaseTransaction), async (req, res) => {

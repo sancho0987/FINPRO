@@ -9,9 +9,9 @@ let db = null;
 // Pequeño envoltorio para ofrecer transaction() sobre node:sqlite
 function enhance(conn) {
   conn.transaction =
-    (fn) =>
+    (fn, { immediate = false } = {}) =>
     (...args) => {
-      conn.exec('BEGIN');
+      conn.exec(immediate ? 'BEGIN IMMEDIATE' : 'BEGIN');
       try {
         const result = fn(...args);
         conn.exec('COMMIT');

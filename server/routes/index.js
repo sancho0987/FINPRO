@@ -13,6 +13,9 @@ const repC = require('../controllers/reportsController');
 const dataC = require('../controllers/dataController');
 const adminC = require('../controllers/adminController');
 const { checkSQLite, makeHealthHandler } = require('../services/healthService');
+const { z } = require('zod');
+const { registerDebtRoutes } = require('./debts');
+const debts = require('../models/debts');
 
 const api = express.Router();
 
@@ -61,6 +64,7 @@ api.post('/transactions', validate('body', S.transaction), txC.create);
 api.get('/transactions/:id', txC.get);
 api.put('/transactions/:id', validate('body', S.transaction), txC.update);
 api.delete('/transactions/:id', txC.remove);
+registerDebtRoutes(api, (req) => debts.forUser(req.user.id), z.coerce.number().int().positive());
 
 api.get('/reports/summary', validate('query', S.financialPeriodQuery), repC.summary);
 api.get('/reports/family', validate('query', S.periodQuery), repC.family);

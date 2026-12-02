@@ -18,6 +18,8 @@ import type { FamilyMovement, Household, HouseholdSettlement, Member, MonthlyTot
 import { Error as ErrorView, Loading } from './DashboardPage';
 
 const roles = { owner: 'Titular', admin: 'Administrador', member: 'Integrante' };
+const pickAvatar = (...candidates: unknown[]) => candidates.find((value) => value
+  && (typeof value !== 'object' || Object.keys(value).length > 0));
 
 export function FamilyPage() {
   const { sharedHouseholds, householdId } = useAuth();
@@ -154,14 +156,18 @@ function SharedFamily() {
         {people.map(({ account, profile }) => {
           const name = account?.name ?? profile?.accountName ?? profile?.name ?? 'Integrante';
           const total = profile ? assignments.get(profile.id) : undefined;
-          const portrait = <Avatar value={profile?.avatar ?? account?.avatar} name={name} size={76} color={profile?.color} showDefault />;
+          const avatarValue = account
+            ? pickAvatar(account.avatar, profile?.avatar)
+            : pickAvatar(profile?.avatar);
+          const portrait = <Avatar value={avatarValue} name={name} size={76} color={profile?.color} showDefault />;
+          const canEditAvatar = Boolean(profile && ((!profile.accountId && manager) || account?.id === user?.id));
           return <article className="member" key={account ? `account:${account.id}` : profile?.id} style={accent(profile?.color ?? '#4fd1a5')}>
             {manager && profile && !profile.accountId && <div className="m-actions">
               <button type="button" className="btn btn-icon danger" disabled={busy} aria-label={`Eliminar integrante ${name}`} onClick={() => {
                 if (window.confirm('¿Eliminar este integrante? Sus movimientos se conservarán.')) void run(() => api.del(`/api/members/${profile.id}`));
               }}><Icon name="trash" /></button>
             </div>}
-            {manager && profile ? <button type="button" className="m-ava member-avatar-trigger" aria-label={`Personalizar avatar de ${name}`} onClick={() => setAvatar(profile)}>{portrait}</button>
+            {canEditAvatar && profile ? <button type="button" className="m-ava member-avatar-trigger" aria-label={`Personalizar avatar de ${name}`} onClick={() => setAvatar(profile)}>{portrait}</button>
               : <div className="m-ava">{portrait}</div>}
             <h3>{name}</h3><span className="role">{account ? roles[account.role] + (account.active ? '' : ' · Inactivo') : profile?.accountId ? 'Cuenta anterior' : profile?.role}</span>
             {account && profile && profile.name !== name && <span className="sub">Perfil de asignación: {profile.name}</span>}
@@ -215,8 +221,11 @@ function SharedFamily() {
     {activity.error ? <ErrorView message={activity.error} /> : activity.data
       ? <FamilyActivity movements={movements} range={activity.data.period ?? periodRange(period!, { cutoffDay })} categories={categories} currency={currency}
         refresh={refreshFinancialFamily} /> : <Loading />}
-    {avatar && <AvatarEditor name={accounts.get(avatar.accountId ?? '')?.name ?? avatar.name} avatar={avatar.avatar} color={avatar.color} onClose={() => setAvatar(null)}
-      save={async (value) => { await api.patch(`/api/members/${avatar.id}/avatar`, value); await refresh(); }} />}
+    {avatar && <AvatarEditor name={accounts.get(avatar.accountId ?? '')?.name ?? avatar.name} avatar={avatar.accountId === user?.id ? pickAvatar(user?.avatar, avatar.avatar) : avatar.avatar} color={avatar.color} onClose={() => setAvatar(null)}
+      save={async (value) => {
+        await api.patch(avatar.accountId === user?.id ? '/api/auth/me/avatar' : `/api/members/${avatar.id}/avatar`, value);
+        await refresh();
+      }} />}
     {editor && <MemberEditor member={editor === 'new' ? undefined : editor} busy={busy} error={error} close={() => { setError(''); setEditor(null); }} save={saveProfile} />}
     {linking && <Dialog title="Vincular cuenta" busy={busy} onClose={() => { setError(''); setLinking(null); }}>
       <p className="msg">Selecciona la cuenta de la misma persona que el perfil «{linking.name}». Se conservarán los movimientos asignados al perfil y a la cuenta.</p>

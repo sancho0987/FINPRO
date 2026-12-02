@@ -16,6 +16,7 @@ exports.wipe = async (req, res) => {
   await auth.verifyPassword(uid, req.valid.body.password);
   getDb().transaction(() => {
     transactions.removeAll(uid);
+    getDb().prepare('DELETE FROM debts WHERE user_id = ?').run(uid);
     getDb().prepare('DELETE FROM members WHERE user_id = ?').run(uid);
     categories.resetToDefaults(uid);
     settings.reset(uid);

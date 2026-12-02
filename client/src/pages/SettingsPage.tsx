@@ -113,7 +113,7 @@ function HouseholdSettings({ settings, categories, householdId, householdRole, s
       {demoEnabled && !hasTransactions && <div className="action-row"><div><b>Datos de ejemplo</b><span>Carga una familia y movimientos de muestra para explorar la app.</span></div><button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void run(() => api.post('/api/data/demo', { today: today() }), 'Datos de ejemplo cargados')}>Cargar ejemplo</button></div>}
     </section>
     {canEdit && <section className="panel danger-zone"><div className="panel-head"><h2>Zona de peligro</h2></div><div className="action-row">
-      <div><b>{householdId ? 'Restablecer datos del hogar' : 'Borrar todos mis datos'}</b><span>{householdId ? 'Elimina los movimientos compartidos y restablece categorías y configuración. Conserva los movimientos personales y las membresías.' : 'Elimina movimientos y miembros, y restablece categorías y configuración. No se puede deshacer.'}</span></div>
+      <div><b>{householdId ? 'Restablecer datos del hogar' : 'Borrar todos mis datos'}</b><span>{householdId ? 'Elimina los movimientos compartidos y restablece categorías y configuración. Conserva los movimientos personales y las membresías.' : 'Elimina movimientos, deudas, abonos y miembros, y restablece categorías y configuración. No se puede deshacer.'}</span></div>
       <button type="button" className="btn btn-danger" onClick={() => open(() => setWipe(true))}>Borrar todo</button>
     </div></section>}
     {editor && <CategoryEditor category={editor === 'new' ? undefined : editor} error={error} busy={busy} close={() => { setError(''); setEditor(undefined); }}

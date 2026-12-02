@@ -6,6 +6,7 @@ import { FinanceChart } from '../components/FinanceChart';
 import { Icon } from '../components/Icon';
 import { PersonalFinancePanel } from '../components/PersonalFinancePanel';
 import { TransactionModal } from '../components/TransactionModal';
+import { PaymentPill } from '../components/PaymentDetails';
 import { useAuth } from '../contexts/AuthContext';
 import { accent, allBudgetCategories, budgetStatus } from '../finance';
 import { useApi } from '../hooks/useApi';
@@ -133,7 +134,8 @@ export function TransactionRow({ transaction, currency, onClick }: { transaction
   const content = <>
     <span className="tx-ico" style={accent(transaction.categoryColor ?? category?.color ?? '#64748b')}>{transaction.categoryEmoji ?? category?.emoji ?? '•'}</span>
     <span className="tx-body"><span className="tx-title"><span className="tx-text">{description}</span>{transaction.isAnt && <span className="pill" title="Gasto hormiga">🐜 hormiga</span>}</span>
-      <span className="tx-sub">{member && <Avatar name={member.name} value={member.avatar} size={20} color={member.color} showDefault />}{subtitle}</span></span>
+      <span className="tx-sub">{member && <Avatar name={member.name} value={member.avatar} size={20} color={member.color} showDefault />}{subtitle}</span>
+      <PaymentPill transaction={transaction} /></span>
     <span className={`amt ${transaction.type === 'gasto' ? 'neg' : 'pos'}`}>{transaction.type === 'gasto' ? '−' : '+'}{money(transaction.amount, currency)}</span>
   </>;
   return onClick ? <button className="tx" type="button" aria-label={`Editar ${description}`} onClick={onClick}>{content}</button> : <div className="tx">{content}</div>;
