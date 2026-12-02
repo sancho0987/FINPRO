@@ -56,6 +56,26 @@ test('Google OAuth conserva un destino local y usa estado ligado a una cookie ht
   }
 });
 
+test('Google OAuth conserva el enlace de invitación relativo completo', () => {
+  const target = '/familia?invite=ABCDEFGHJK';
+  const original = { enabled: config.googleLoginEnabled, url: config.supabaseUrl, appUrl: config.appUrl };
+  try {
+    config.googleLoginEnabled = true;
+    config.supabaseUrl = 'https://project.supabase.co';
+    config.appUrl = 'https://finpro.example';
+    const res = makeResponse();
+    beginGoogle({ query: { next: target } }, res);
+    const saved = decodeOAuthState(res.cookies.find((entry) => entry.name === GOOGLE_OAUTH_COOKIE).value);
+    assert.equal(safeNext(target), target);
+    assert.equal(saved?.next, target);
+    assert.match(saved?.state || '', /^.{20,}$/);
+  } finally {
+    config.googleLoginEnabled = original.enabled;
+    config.supabaseUrl = original.url;
+    config.appUrl = original.appUrl;
+  }
+});
+
 test('OAuth local follows the Vite host while production remains tied to APP_URL', () => {
   const original = { appUrl: config.appUrl, isProd: config.isProd };
   try {

@@ -57,6 +57,7 @@ export interface Household {
   canRequest: boolean;
   requestStatus: string | null;
   codeExpiresAt: string | null;
+  activeInvite: { code: string | null; expiresAt: string; uses: number; maxUses: number; pendingRequests: number } | null;
   members: Array<{ id: string; name: string; avatar?: unknown; active: boolean; role: 'owner' | 'admin' | 'member' }>;
   requests: Array<{ id: string; name: string; avatar?: unknown }>;
 }
@@ -66,12 +67,35 @@ export interface FamilyMovement {
   type: 'gasto' | 'ingreso';
   cents: number;
   description: string;
+  note?: string;
   date: string;
   categoryId: string | null;
   memberId: string | null;
   authorId: string | null;
   authorName: string | null;
+  canEdit: boolean;
   canDelete: boolean;
+}
+
+export interface HouseholdSettlement {
+  mode: 'equal' | 'custom';
+  totalExpenses: number;
+  settleable: number;
+  unattributed: number;
+  members: Array<{ userId: string; name: string; avatar?: unknown; sharePct: number | null; paid: number; expected: number; net: number }>;
+  transfers: Array<{ fromUserId: string; fromName: string; toUserId: string; toName: string; amount: number }>;
+}
+
+export interface RecurringExpense {
+  id: string;
+  categoryId: string;
+  memberId: string | null;
+  description: string;
+  amount: number;
+  dueDay: number;
+  isActive: boolean;
+  lastAppliedPeriod: string | null;
+  applied: boolean;
 }
 
 export interface Transaction {
@@ -112,6 +136,7 @@ export interface Bootstrap {
 }
 
 export interface Summary {
+  period: MonthlyTotal;
   spent: number;
   income: number;
   balance: number;

@@ -9,7 +9,7 @@ const request = require('supertest');
 const config = require('../server/config');
 const { register } = require('../server/supabase/auth');
 const { errorHandler } = require('../server/middleware/errors');
-const { makeRouterHandlers, budgetTotals, pageTransactions, settingsDto } = require('../server/supabase/api');
+const { makeRouterHandlers, budgetTotals, categoriesFor, pageTransactions, settingsDto } = require('../server/supabase/api');
 
 test('el editor de presupuesto personal informa si falta la tabla y exige confirmar la fila guardada', async () => {
   const app = express();
@@ -77,6 +77,7 @@ test('Supabase guarda y expone el presupuesto mensual global sin cambiar el cont
   app.use(express.json());
   app.use((req, _res, next) => {
     req.householdId = 'household-1';
+    req.membershipRole = 'owner';
     req.supabase = {
       from: (table) => {
         assert.equal(table, 'households');
@@ -134,6 +135,7 @@ test('Supabase permite guardar la configuración básica mientras falta la colum
   app.use(express.json());
   app.use((req, _res, next) => {
     req.householdId = 'household-1';
+    req.membershipRole = 'owner';
     req.supabase = {
       from: () => ({
         update: (values) => ({
@@ -179,6 +181,7 @@ test('Supabase informa claramente cuando se intenta guardar un presupuesto globa
   app.use(express.json());
   app.use((req, _res, next) => {
     req.householdId = 'household-1';
+    req.membershipRole = 'owner';
     req.supabase = {
       from: () => ({
         update: () => ({
@@ -222,6 +225,51 @@ test('Supabase usa el presupuesto global cuando existe y conserva el total por c
     categoryBudgetCents: 80000000,
     budgetTotalCents: 125000000,
   });
+});
+
+test('las categorías heredan el último presupuesto cuando el período no tiene filas propias', async () => {
+  const records = {
+    categories: [{ id: 'food', household_id: 'home', name: 'Alimentación', emoji: '🍽️', color: '#4fd1a5', is_ant: false, sort_order: 0 }],
+    budgets: [
+      { household_id: 'home', category_id: 'food', amount_cents: 275000, period_start: '2026-11-01' },
+      { household_id: 'home', category_id: 'food', amount_cents: 0, period_start: '2027-01-01' },
+    ],
+  };
+  const request = {
+    householdId: 'home',
+    supabase: {
+      from(table) {
+        let rows = records[table];
+        return {
+          select() { return this; },
+          eq(key, value) { rows = rows.filter((row) => row[key] === value); return this; },
+          lte(key, value) { rows = rows.filter((row) => row[key] <= value); return this; },
+          order(key, options = {}) { rows = [...rows].sort((a, b) => options.ascending === false ? String(b[key]).localeCompare(String(a[key])) : String(a[key]).localeCompare(String(b[key]))); return this; },
+          then(resolve) { resolve({ data: rows, error: null }); },
+        };
+      },
+    },
+  };
+  const inherited = await categoriesFor(request, '2026-12-01');
+  assert.equal(inherited[0].budget, 2750);
+  const explicit = await categoriesFor(request, '2027-01-01');
+  assert.equal(explicit[0].budget, 0);
+});
+
+test('un integrante no puede editar presupuestos del hogar', async () => {
+  const app = express();
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.householdId = 'home';
+    req.membershipRole = 'member';
+    next();
+  });
+  makeRouterHandlers(app);
+  const res = await request(app).put('/categories/budgets').send({
+    budgets: [{ id: 'd2f0a9ed-aaee-4f4c-9df5-49c94bb21fcb', budget: 100 }], year: 2026, month: 11,
+  });
+  assert.equal(res.status, 403);
+  assert.equal(res.body.error.code, 'FORBIDDEN');
 });
 
 test('La lista Supabase delega filtros, orden, paginación y totales a la RPC de base de datos', async () => {

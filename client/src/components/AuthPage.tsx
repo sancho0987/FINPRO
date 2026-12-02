@@ -7,11 +7,16 @@ import { useAuth } from '../contexts/AuthContext';
 type Mode = 'login' | 'register' | 'forgot' | 'reset';
 type PublicConfig = { googleLoginEnabled?: boolean };
 
+function requestedDestination(location: ReturnType<typeof useLocation>) {
+  const requested = (location.state as { from?: string } | null)?.from;
+  return typeof requested === 'string' && requested.startsWith('/') && !requested.startsWith('//') ? requested : '/dashboard';
+}
+
 export function AuthPage({ mode }: { mode: Mode }) {
   const navigate = useNavigate(); const location = useLocation(); const { user } = useAuth();
   const [error, setError] = useState(''); const [done, setDone] = useState(''); const [progress, setProgress] = useState(''); const [busy, setBusy] = useState(false); const [googleEnabled, setGoogleEnabled] = useState(false);
   const supportsGoogle = mode === 'login' || mode === 'register';
-  useEffect(() => { if (user) navigate('/dashboard', { replace: true }); }, [user, navigate]);
+  useEffect(() => { if (user) navigate(requestedDestination(location), { replace: true }); }, [user, navigate, location]);
   useEffect(() => {
     let cancelled = false;
     if (!supportsGoogle) { setGoogleEnabled(false); return () => { cancelled = true; }; }
@@ -22,8 +27,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
   }, [supportsGoogle]);
 
   const beginGoogle = () => {
-    const requested = (location.state as { from?: string } | null)?.from;
-    const next = typeof requested === 'string' && requested.startsWith('/') && !requested.startsWith('//') ? requested : '/dashboard';
+    const next = requestedDestination(location);
     window.location.assign(`/api/auth/oauth/google?next=${encodeURIComponent(next)}`);
   };
 
@@ -35,7 +39,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
         await api.post('/api/auth/login', { email: values.email, password: values.password });
         setProgress('Estamos preparando los datos de tu hogar…');
         await api.get('/api/bootstrap', undefined, { silent401: true });
-        window.location.assign((location.state as { from?: string } | null)?.from ?? '/dashboard');
+        window.location.assign(requestedDestination(location));
         return;
       }
       if (mode === 'register') {
@@ -44,7 +48,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
         if (result.message) { setDone(result.message); return; }
         setProgress('Tu cuenta fue creada. Estamos preparando tu hogar…');
         await api.get('/api/bootstrap', undefined, { silent401: true });
-        window.location.assign('/dashboard');
+        window.location.assign(requestedDestination(location));
         return;
       }
       if (mode === 'forgot') { await api.post('/api/auth/forgot-password', { email: values.email }); setDone('Si el correo existe, recibirás un enlace para restablecer tu contraseña.'); }

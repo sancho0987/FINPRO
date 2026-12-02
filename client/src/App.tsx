@@ -17,7 +17,7 @@ function Protected() {
   const { loading, user } = useAuth();
   const location = useLocation();
   if (loading) return <main className="auth-main"><div className="auth-card">Cargando…</div></main>;
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  if (!user) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   return <AppShell />;
 }
 

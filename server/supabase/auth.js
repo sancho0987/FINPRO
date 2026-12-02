@@ -9,7 +9,8 @@ const GOOGLE_OAUTH_COOKIE = 'finpro_google_oauth';
 const oauthCookieOptions = () => ({ httpOnly: true, sameSite: 'lax', secure: config.cookieSecure, path: '/', maxAge: 10 * 60 * 1000 });
 
 function safeNext(value) {
-  if (typeof value !== 'string' || !value.startsWith('/') || value.startsWith('//')) return '/app';
+  if (typeof value !== 'string' || value.length > 2048 || !value.startsWith('/') || value.startsWith('//')
+      || value.startsWith('/\\') || /[\r\n\0]/.test(value)) return '/app';
   return value;
 }
 

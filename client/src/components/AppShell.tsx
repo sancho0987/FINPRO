@@ -94,7 +94,7 @@ export function AppShell() {
           aria-expanded={menuTrigger?.classList.contains('user-chip') ?? false}
           onClick={(event) => setMenuTrigger(menuTrigger === event.currentTarget ? null : event.currentTarget)}>
           <Avatar value={user.avatar} name={user.name} size={34} />
-          <span className="meta"><b>{user.name}</b><span>{user.role === 'admin' ? 'Administrador' : 'Usuario'}</span></span>
+          <span className="meta"><b>{user.name}</b></span>
         </button>
       </aside>
 

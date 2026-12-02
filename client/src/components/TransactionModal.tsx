@@ -15,7 +15,9 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
   const id = useId();
   const [visibility, setVisibility] = useState<FinancialScope>(transaction?.visibility ?? (sharedHouseholds && !householdId ? 'personal' : scope));
   const [type, setType] = useState(transaction?.type ?? 'gasto');
-  const [memberId, setMemberId] = useState(String(transaction?.memberId ?? transaction?.member?.id ?? ''));
+  const [memberId, setMemberId] = useState(() => String(
+    transaction?.memberId ?? transaction?.member?.id ?? members.find((member) => member.accountId === user?.id && member.assignable !== false)?.id ?? ''
+  ));
   const income = categories.find(({ name }) => name.toLowerCase() === 'ingresos');
   const expense = categories.find((category) => category.id !== income?.id);
   const [categoryId, setCategoryId] = useState(String(transaction?.categoryId ?? transaction?.category?.id ?? (type === 'ingreso' ? income?.id : expense?.id) ?? categories[0]?.id ?? ''));
@@ -24,11 +26,10 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const personal = sharedHouseholds && visibility === 'personal';
-  const automaticMember = sharedHouseholds && !personal && !transaction;
   const assignments = members.filter((member) => member.assignable !== false || String(member.id) === memberId);
   const assigned = assignments.find((member) => String(member.id) === memberId);
-  const responsible = automaticMember ? user : assigned;
-  const responsibleName = automaticMember ? user?.name : assigned?.accountName ?? assigned?.name;
+  const responsible = assigned;
+  const responsibleName = assigned?.accountName ?? assigned?.name;
   const categoryNames = [...new Set([...personalCategories.keys(), ...(transaction?.personalCategory ? [transaction.personalCategory] : [])])];
   const currency = personal ? 'COP' : settings?.currency ?? 'COP';
 
@@ -51,7 +52,7 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
       description: fields.get('description'), note: fields.get('note'),
       ...(sharedHouseholds ? { visibility } : {}),
       ...(personal ? { personalCategory: personalCategory || undefined } : {
-        categoryId, ...(automaticMember ? {} : { memberId: memberId || null }),
+        categoryId, memberId: memberId || null,
       }),
     };
     void run(() => transaction ? api.put(`/api/transactions/${transaction.id}`, body) : api.post('/api/transactions', body));
@@ -85,9 +86,7 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
       <div className="form-row">
         {personal ? <div className="field"><label htmlFor={`${id}-category`}>Categoría personal</label><select id={`${id}-category`} className="select" value={personalCategory} onChange={(event) => setPersonalCategory(event.target.value)}><option value="">Sin categoría</option>{categoryNames.map((name) => <option value={name} key={name}>{personalCategories.get(name)?.emoji ?? '🏷️'} {name}</option>)}</select></div>
           : <><div className="field"><label htmlFor={`${id}-category`}>Categoría familiar</label><select id={`${id}-category`} className="select" value={categoryId} onChange={(event) => setCategoryId(event.target.value)} required>{!categories.length && <option value="">Elige una categoría</option>}{categories.map((category) => <option key={category.id} value={category.id}>{category.emoji} {category.name}</option>)}</select></div>
-          <div className="field"><label htmlFor={`${id}-member`}>Miembro</label>{automaticMember
-            ? <input className="input" id={`${id}-member`} value={user?.name ?? ''} readOnly />
-            : <select className="select" id={`${id}-member`} value={memberId} onChange={(event) => setMemberId(event.target.value)}><option value="">Sin asignar</option>{assignments.map((member) => <option key={member.id} value={member.id}>{member.emoji} {member.accountName ?? member.name}</option>)}</select>}</div></>}
+          <div className="field"><label htmlFor={`${id}-member`}>Miembro</label><select className="select" id={`${id}-member`} value={memberId} onChange={(event) => setMemberId(event.target.value)}><option value="">Sin asignar</option>{assignments.map((member) => <option key={member.id} value={member.id}>{member.emoji} {member.accountName ?? member.name}</option>)}</select></div></>}
       </div>
       {!personal && <div className="tx-member-preview" aria-live="polite">{responsible && responsibleName ? <><span>Responsable</span><Avatar value={responsible.avatar} name={responsibleName} size={28} color={assigned?.color} showDefault /><b>{responsibleName}</b></> : <span>Movimiento sin integrante asignado</span>}</div>}
       <div className="field"><label htmlFor={`${id}-date`}>Fecha</label><input id={`${id}-date`} className="input" name="date" type="date" min="1990-01-01" max="2100-12-31" defaultValue={transaction?.date.slice(0, 10) ?? today()} required /></div>

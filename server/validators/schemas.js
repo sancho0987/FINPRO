@@ -140,6 +140,10 @@ const categoryBudgets = z.object({
     .array(z.object({ id: c.id, budget: c.money('El presupuesto', { allowZero: true }) }))
     .min(1)
     .max(200),
+  year: z.number().int().min(1990).max(2100).optional(),
+  month: z.number().int().min(0).max(11).optional(),
+}).refine((value) => (value.year === undefined) === (value.month === undefined), {
+  message: 'Indica el año y el mes del presupuesto juntos.', path: ['month'],
 });
 
 const member = z.object({
@@ -207,6 +211,38 @@ const reportExportQuery = financialPeriodQuery.safeExtend(txQuery.omit({ page: t
   .refine((q) => q.visibility !== 'personal' || (!q.memberId && !q.categoryId),
     { path: ['visibility'], message: 'Usa filtros personales para un informe personal.' });
 
+const invitationCode = z.string().trim().regex(/^[A-HJ-NP-Za-hj-np-z2-9]{8,10}$/, 'El código de invitación no es válido.')
+  .transform((value) => value.toUpperCase());
+const invitationSettings = z.object({
+  expiresInHours: z.number().int().min(1).max(168).optional(),
+  maxUses: z.number().int().min(1).max(100).optional(),
+});
+const ownershipTransfer = z.object({ householdId: z.uuid(), newOwnerId: z.uuid() });
+const contributionRules = z.object({
+  mode: z.enum(['equal', 'custom']),
+  shares: z.array(z.object({ userId: z.uuid(), sharePct: z.number().min(0).max(100).nullable().optional() })).min(1).max(100),
+}).superRefine((value, ctx) => {
+  if (new Set(value.shares.map(({ userId }) => userId)).size !== value.shares.length) {
+    ctx.addIssue({ code: 'custom', path: ['shares'], message: 'Cada cuenta solo puede tener un aporte.' });
+  }
+  const total = value.shares.reduce((sum, entry) => sum + (entry.sharePct || 0), 0);
+  if (total > 100) ctx.addIssue({ code: 'custom', path: ['shares'], message: 'Los porcentajes no pueden superar 100%.' });
+});
+const recurringExpense = z.object({
+  categoryId: c.id,
+  memberId: z.union([c.id, z.null()]).optional().default(null),
+  description: c.text('La descripción', 120),
+  amount: c.money('El monto'),
+  dueDay: z.number().int().min(1).max(28),
+  isActive: z.boolean().optional().default(true),
+});
+const recurringPeriod = z.object({
+  year: z.coerce.number().int().min(1990).max(2100).optional(),
+  month: z.coerce.number().int().min(0).max(11).optional(),
+}).refine((value) => (value.year === undefined) === (value.month === undefined), {
+  message: 'Indica el año y el mes juntos.', path: ['month'],
+});
+
 const personalFinance = z.object({
   monthlyBudget: c.money('El presupuesto mensual', { allowZero: true }),
   antLimit: c.money('El límite de gasto hormiga', { allowZero: true }),
@@ -236,4 +272,4 @@ const admin = {
     .refine((v) => v.role !== undefined || v.isActive !== undefined, 'No hay cambios para aplicar.'),
 };
 
-module.exports = { auth, settings, personalFinance, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, txQuery, financialTxQuery, periodQuery, financialPeriodQuery, financialScope, reportExportQuery, admin, CURRENCIES, ROLES };
+module.exports = { auth, settings, personalFinance, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, txQuery, financialTxQuery, periodQuery, financialPeriodQuery, financialScope, reportExportQuery, invitationCode, invitationSettings, ownershipTransfer, contributionRules, recurringExpense, recurringPeriod, admin, CURRENCIES, ROLES };

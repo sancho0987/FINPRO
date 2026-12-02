@@ -30,7 +30,7 @@ test('role migration limits member movement writes and manager-only shared confi
   assert.match(sql, /only the owner can promote administrators/i);
 });
 
-test('household routes issue random codes, send only digests to Supabase and map join errors', async () => {
+test('household routes issue reusable short codes, send only digests to Supabase and map join errors', async () => {
   const home = 'e9fb906e-22ab-486a-a38c-7971d536a41f';
   const foreign = '8afb11db-a999-4cf8-bd85-924f41586836';
   const calls = [];
@@ -39,11 +39,11 @@ test('household routes issue random codes, send only digests to Supabase and map
   app.use(express.json());
   app.use((req, _res, next) => {
     req.householdId = home;
-    req.user = { id: 'user-1' };
+    req.user = { id: req.get('X-User') || 'user-1' };
     req.supabase = { rpc: async (name, args) => {
       calls.push([name, args]);
       if (name === 'household_overview') return { error: { code: 'PGRST202', message: 'Internal database details' } };
-      if (name === 'rotate_household_code') return { data: '2026-11-28T00:00:00Z' };
+      if (name === 'create_household_invitation') return { data: { expiresAt: '2026-11-29T00:00:00Z', maxUses: 25 } };
       if (name === 'request_household_join' && args.p_code_hash !== calls[0][1].p_code_hash) return { error: { code: '22023' } };
       if (name === 'decide_household_join') return { error: { code: '42501' } };
       return { data: null };
@@ -53,21 +53,41 @@ test('household routes issue random codes, send only digests to Supabase and map
   makeRouterHandlers(app);
   app.use(errorHandler);
   const client = request(app);
-  await client.post('/household/code').send({ householdId: foreign }).expect(409);
+  await client.post('/household/code').send({ expiresInHours: 0 }).expect(400);
   await client.delete('/household/membership').send({ householdId: foreign }).expect(409);
   await client.patch('/admin/users/other').send({ householdId: foreign, role: 'user' }).expect(409);
   assert.equal(calls.length, 0);
-  const generated = await client.post('/household/code').send({ householdId: home }).expect(201);
-  assert.match(generated.body.code, /^[0-9A-F]{32}$/);
-  assert.deepEqual(calls[0], ['rotate_household_code', { p_household_id: home, p_code_hash: digest(generated.body.code) }]);
+  const generated = await client.post('/household/code').send({}).expect(201);
+  assert.match(generated.body.code, /^[A-HJ-NP-Z2-9]{10}$/);
+  assert.deepEqual(calls[0], ['create_household_invitation', {
+    p_household_id: home, p_code_hash: digest(generated.body.code), p_code: generated.body.code,
+    p_lifetime_hours: 48, p_max_uses: 25,
+  }]);
   await client.post('/household/requests').send({ code: generated.body.code.toLowerCase() }).expect(201, { status: 'pending' });
-  assert.deepEqual(calls[1], ['request_household_join', { p_code_hash: digest(generated.body.code) }]);
-  await client.post('/household/requests').send({ code: '1'.repeat(32) }).expect(400);
+  await client.post('/household/requests').set('X-User', 'user-2').send({ code: generated.body.code }).expect(201, { status: 'pending' });
+  assert.deepEqual(calls.slice(1, 3), [
+    ['request_household_join', { p_code_hash: digest(generated.body.code) }],
+    ['request_household_join', { p_code_hash: digest(generated.body.code) }],
+  ]);
+  await client.post('/household/requests').send({ code: '1'.repeat(10) }).expect(400);
+  await client.delete('/household/code').expect(200, { ok: true });
+  await client.post('/household/ownership').send({ householdId: home, newOwnerId: foreign }).expect(200, { ok: true });
   await client.post('/household/requests/2e4c352d-a753-49c1-a3bc-7b152d77d358').send({ accept: true }).expect(403);
   await client.post('/households/select').send({}).expect(404);
   const unavailable = await client.get('/household').expect(503);
   assert.equal(unavailable.body.error.code, 'HOUSEHOLD_SCHEMA_UNAVAILABLE');
   assert.doesNotMatch(unavailable.body.error.message, /Internal database details/);
+});
+
+test('flexible invitation migration keeps links reusable and membership changes behind locked RPCs', () => {
+  const sql = readFileSync('supabase/migrations/202612010001_flexible_household_invitations.sql', 'utf8');
+  assert.match(sql, /create table if not exists public\.household_invitation_requests/i);
+  assert.match(sql, /household_invitation_requests_pending_user_idx/i);
+  assert.match(sql, /use_count = use_count \+ 1/i);
+  assert.match(sql, /create or replace function public\.transfer_household_ownership/i);
+  assert.match(sql, /pg_advisory_xact_lock\(214358113, 1\)/i);
+  assert.match(sql, /alter table public\.household_invitation_requests enable row level security/i);
+  assert.match(sql, /revoke all on public\.household_invitation_requests from public, anon, authenticated/i);
 });
 
 test('the production membership key remains unique per user', () => {
@@ -156,7 +176,7 @@ test('shared totals exclude the viewer’s private rows and people without a hom
     req.user = { id: 'account', email: 'test@example.test' };
     req.supabase = {
       rpc: async (name) => {
-        assert.ok(['get_transactions_page', 'get_household_assignment_members'].includes(name));
+        assert.ok(['get_transactions_page', 'get_household_assignment_members', 'get_household_contribution_accounts'].includes(name));
         return { error: { code: 'PGRST202', message: 'get_transactions_page is missing from the schema cache' } };
       },
       from(table) {
@@ -204,8 +224,9 @@ test('shared totals exclude the viewer’s private rows and people without a hom
   await client.get('/reports/family').query({ year: 2026, month: 10, householdId: '8bc467e2-e337-4d29-b882-71886b99dcd9' }).expect(409);
   const family = await client.get('/reports/family').query({ year: 2026, month: 10 }).expect(200);
   assert.deepEqual(family.body.movements, [{
-    id: 'shared', type: 'gasto', cents: 1000, description: 'Compra familiar', date,
+    id: 'shared', type: 'gasto', cents: 1000, description: 'Compra familiar', note: '', date,
     categoryId: category, authorId: 'other', authorName: 'Otra persona', canDelete: false,
+    canEdit: false,
   }]);
   assert.deepEqual(family.body.period, { from: '2026-11-01', to: '2026-11-30', year: 2026, month: 10 });
   await client.get('/reports/family').set('X-No-Household', '1').query({ year: 2026, month: 10 }).expect(409);

@@ -1,13 +1,17 @@
 'use strict';
 const { createHash, randomBytes } = require('node:crypto');
 const { z } = require('zod');
+const S = require('../validators/schemas');
 const { validate } = require('../middleware/validate');
 const { authLimiter } = require('../middleware/security');
 const { AppError, conflict, forbidden, notFound, badRequest } = require('../utils/errors');
 
 const hashCode = (code) => createHash('sha256').update(code).digest('hex');
 const createBody = z.object({ name: z.string().trim().min(1).max(100) });
-const codeBody = z.object({ code: z.string().trim().regex(/^[a-fA-F0-9]{32}$/, 'El código debe tener 32 caracteres hexadecimales.') });
+const invitationAlphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const createInvitationCode = () => [...randomBytes(10)].map((byte) => invitationAlphabet[byte & 31]).join('');
+const codeBody = z.object({ code: S.invitationCode });
+const invitationBody = S.invitationSettings;
 const requestParams = z.object({ id: z.uuid() });
 const decisionBody = z.object({ accept: z.boolean() });
 const householdTarget = z.object({ householdId: z.uuid() });
@@ -50,12 +54,17 @@ function registerHouseholdRoutes(router) {
   router.post('/household/restore', async (req, res) => {
     res.json({ id: await householdRpc(req, 'restore_household') });
   });
-  router.post('/household/code', requireHousehold, validate('body', householdTarget), requireCurrentHousehold, async (req, res) => {
-    const code = randomBytes(16).toString('hex').toUpperCase();
-    const expiresAt = await householdRpc(req, 'rotate_household_code', {
-      p_household_id: req.householdId, p_code_hash: hashCode(code),
+  router.post('/household/code', requireHousehold, validate('body', invitationBody), async (req, res) => {
+    const code = createInvitationCode();
+    const invitation = await householdRpc(req, 'create_household_invitation', {
+      p_household_id: req.householdId, p_code_hash: hashCode(code), p_code: code,
+      p_lifetime_hours: req.valid.body.expiresInHours ?? 48, p_max_uses: req.valid.body.maxUses ?? 25,
     });
-    res.status(201).json({ code, expiresAt });
+    res.status(201).json({ code, expiresAt: invitation?.expiresAt, maxUses: invitation?.maxUses });
+  });
+  router.delete('/household/code', requireHousehold, async (req, res) => {
+    await householdRpc(req, 'revoke_household_invitation', { p_household_id: req.householdId });
+    res.json({ ok: true });
   });
   router.post('/household/requests', authLimiter, validate('body', codeBody), async (req, res) => {
     await householdRpc(req, 'request_household_join', { p_code_hash: hashCode(req.valid.body.code.toUpperCase()) });
@@ -73,6 +82,12 @@ function registerHouseholdRoutes(router) {
   });
   router.delete('/household/membership', requireHousehold, validate('body', householdTarget), requireCurrentHousehold, async (req, res) => {
     await householdRpc(req, 'leave_household', { p_household_id: req.householdId });
+    res.json({ ok: true });
+  });
+  router.post('/household/ownership', requireHousehold, validate('body', S.ownershipTransfer), requireCurrentHousehold, async (req, res) => {
+    await householdRpc(req, 'transfer_household_ownership', {
+      p_household_id: req.householdId, p_new_owner_id: req.valid.body.newOwnerId,
+    });
     res.json({ ok: true });
   });
 }

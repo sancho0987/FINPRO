@@ -50,3 +50,15 @@ test('los perfiles de asignación conservan sus totales y el modo local agrupa p
   const empty = calculateFamily([], new Map(), categories, { byAuthor: true });
   assert.deepEqual(empty, { income: 0, spent: 0, balance: 0, count: 0, members: [], categories: [], history: [] });
 });
+
+test('el gráfico por responsable coincide con las tarjetas aunque otra cuenta registre el gasto', () => {
+  const assignedToChild = [{
+    id: 8, type: 'gasto', cents: 7850, categoryId: food.id,
+    authorId: 'parent-account', authorName: 'Nicolás', memberId: 'child-profile',
+  }];
+  const assignedPeople = familyPeople(assignedToChild, [{ id: 'child-profile', name: 'Hijo' }], false);
+  const chart = calculateFamily(assignedToChild, assignedPeople, categories, { byAuthor: false });
+
+  assert.deepEqual(assignmentTotals(assignedToChild).get('child-profile'), { spent: 7850, count: 1 });
+  assert.deepEqual(chart.members.map(({ name, cents }) => [name, cents]), [['Hijo', 7850]]);
+});
