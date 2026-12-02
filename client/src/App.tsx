@@ -12,6 +12,7 @@ import { ProfilePage } from './pages/ProfilePage';
 import { UsersPage } from './pages/UsersPage';
 
 const ReportsPage = lazy(async () => ({ default: (await import('./pages/ReportsPage')).ReportsPage }));
+const DebtsPage = lazy(async () => ({ default: (await import('./pages/DebtsPage')).DebtsPage }));
 
 function Protected() {
   const { loading, user } = useAuth();
@@ -29,7 +30,7 @@ function AdminRoute() {
 
 function LegacyEntry() {
   const { hash } = useLocation();
-  const target = hash.match(/^#\/?(dashboard|gastos|familia|reportes|config|perfil|usuarios)(\?.*)?$/);
+  const target = hash.match(/^#\/?(dashboard|gastos|deudas|familia|reportes|config|perfil|usuarios)(\?.*)?$/);
   return <Navigate to={target ? `/${target[1]}${target[2] ?? ''}` : '/dashboard'} replace />;
 }
 
@@ -46,6 +47,7 @@ export function App() {
           <Route path="/app" element={<LegacyEntry />} />
           <Route path="/dashboard" element={<DashboardPage />} />
           <Route path="/gastos" element={<TransactionsPage />} />
+          <Route path="/deudas" element={<Suspense fallback={<Loading />}><DebtsPage /></Suspense>} />
           <Route path="/familia" element={<FamilyPage />} />
           <Route path="/reportes" element={<Suspense fallback={<Loading />}><ReportsPage /></Suspense>} />
           <Route path="/config" element={<SettingsPage />} />

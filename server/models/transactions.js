@@ -1,13 +1,16 @@
 'use strict';
 const { getDb } = require('../db');
 const { toCents, fromCents } = require('../utils/money');
+const { debtConflict } = require('../services/debts');
 
 const SELECT = `
   SELECT t.*, c.name AS category_name, c.emoji AS category_emoji, c.color AS category_color, c.is_ant AS category_is_ant,
-         m.name AS member_name, m.emoji AS member_emoji, m.color AS member_color, m.avatar_json AS member_avatar_json
+         m.name AS member_name, m.emoji AS member_emoji, m.color AS member_color, m.avatar_json AS member_avatar_json,
+         d.id AS debt_id
   FROM transactions t
   JOIN categories c ON c.id = t.category_id
-  LEFT JOIN members m ON m.id = t.member_id`;
+  LEFT JOIN members m ON m.id = t.member_id
+  LEFT JOIN debts d ON d.expense_id = t.id AND d.user_id = t.user_id`;
 
 const toDto = (r, antLimitCents = 0) => ({
   id: r.id,
@@ -18,6 +21,11 @@ const toDto = (r, antLimitCents = 0) => ({
   date: r.date,
   categoryId: r.category_id,
   memberId: r.member_id,
+  visibility: 'personal',
+  paymentMethod: r.payment_method,
+  paymentEntity: r.payment_entity,
+  debtPaymentDay: r.debt_payment_day,
+  debtId: r.debt_id,
   category: { id: r.category_id, name: r.category_name, emoji: r.category_emoji, color: r.category_color },
   member: r.member_id
     ? {
@@ -139,18 +147,32 @@ function listForReport(userId, filters, antLimitCents) {
 
 function create(userId, t) {
   const info = getDb()
-    .prepare('INSERT INTO transactions (user_id, category_id, member_id, type, amount_cents, description, note, date) VALUES (?,?,?,?,?,?,?,?)')
-    .run(userId, t.categoryId, t.memberId ?? null, t.type, toCents(t.amount), t.description, t.note || '', t.date);
+    .prepare(`INSERT INTO transactions (user_id, category_id, member_id, type, amount_cents, description, note, date,
+      payment_method, payment_entity, debt_payment_day) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+    .run(userId, t.categoryId, t.memberId ?? null, t.type, toCents(t.amount), t.description, t.note || '', t.date,
+      t.paymentMethod ?? null, t.paymentEntity ?? null, t.debtPaymentDay ?? null);
   return info.lastInsertRowid;
 }
 
 function update(userId, id, t) {
-  getDb()
-    .prepare(
-      `UPDATE transactions SET category_id = ?, member_id = ?, type = ?, amount_cents = ?, description = ?, note = ?, date = ?,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ? AND user_id = ?`
-    )
-    .run(t.categoryId, t.memberId ?? null, t.type, toCents(t.amount), t.description, t.note || '', t.date, id, userId);
+  const hasPaymentDetails = t.paymentMethod !== undefined;
+  const keepPaymentDetails = !hasPaymentDetails
+    ? "NOT (type = 'gasto' AND :type = 'ingreso' AND coalesce(payment_method, '') IN ('credit','credit_card'))"
+    : '0';
+  try {
+    getDb().prepare(`UPDATE transactions SET category_id = :categoryId, member_id = :memberId, type = :type,
+      amount_cents = :amount, description = :description, note = :note, date = :date,
+      payment_method = CASE WHEN ${keepPaymentDetails} THEN payment_method ELSE :method END,
+      payment_entity = CASE WHEN ${keepPaymentDetails} THEN payment_entity ELSE :entity END,
+      debt_payment_day = CASE WHEN ${keepPaymentDetails} THEN debt_payment_day ELSE :paymentDay END,
+      updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = :id AND user_id = :userId`).run({
+      categoryId: t.categoryId, memberId: t.memberId ?? null, type: t.type, amount: toCents(t.amount),
+      description: t.description, note: t.note || '', date: t.date, method: t.paymentMethod ?? null,
+      entity: t.paymentEntity ?? null, paymentDay: t.debtPaymentDay ?? null, id, userId,
+    });
+  } catch (error) {
+    throw debtConflict(error.message) || error;
+  }
 }
 
 const remove = (userId, id) => getDb().prepare('DELETE FROM transactions WHERE id = ? AND user_id = ?').run(id, userId).changes;

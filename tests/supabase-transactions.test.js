@@ -130,3 +130,21 @@ test('Supabase no reporta éxito si la RPC atómica devuelve error', async () =>
     (error) => error.status === 403 && error.code === 'SUPABASE_DATA'
   );
 });
+
+test('Supabase actualiza el medio de una compra personal en la RPC y devuelve un conflicto de deuda legible', async () => {
+  const req = { supabase: {
+    rpc: async (name, args) => {
+      assert.equal(name, 'update_transaction');
+      assert.equal(args.p_household_id, null);
+      assert.equal(args.p_source_type, 'gasto');
+      assert.equal(args.p_payment_method, 'cash');
+      assert.equal(args.p_payment_entity, null);
+      assert.equal(args.p_set_payment_details, true);
+      return { error: { code: 'P0001', message: 'DEBT_HAS_PAYMENTS' } };
+    },
+  } };
+  await assert.rejects(updateSupabaseTransaction(req, 'movement-7',
+    body({ visibility: 'personal', categoryId: null, paymentMethod: 'cash', paymentEntity: null }),
+    { type: 'gasto', visibility: 'personal' }),
+  (error) => error.status === 409 && /ya tiene abonos/.test(error.message));
+});

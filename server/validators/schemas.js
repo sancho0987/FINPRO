@@ -154,27 +154,105 @@ const member = z.object({
 });
 const memberAvatar = z.object({ avatar });
 
-const transaction = z.object({
+const debtMethods = ['credit', 'credit_card'];
+const paymentMethods = ['cash', 'transfer'];
+const paymentEntitySchema = c.optionalText('La entidad', 80);
+const movement = z.object({
   type: z.enum(['gasto', 'ingreso'], { message: 'Tipo inválido.' }),
   amount: c.money('El monto'),
   description: c.text('La descripción', 120),
-  note: c.optionalText('La nota', 300),
+  note: c.optionalText('La nota', 300).default(''),
   date: c.dateStr,
   categoryId: c.id,
   memberId: z.union([c.id, z.null()]).optional(),
+  visibility: z.enum(['shared', 'personal']).optional(),
+  paymentMethod: z.enum([...paymentMethods, ...debtMethods], { message: 'Medio de pago inválido.' }).nullish(),
+  paymentEntity: z.string().nullish(),
+  debtPaymentDay: z.number().int().min(1).max(31).nullable().optional(),
+  installmentCount: z.number().int().min(1).max(360).optional().default(1),
+  firstInstallmentDueOn: c.dateStr.nullable().optional(),
 });
 
-const supabaseTransaction = transaction.extend({
+function checkPaymentDetails(body, ctx, personal) {
+  const { paymentMethod, paymentEntity } = body;
+  const issue = (field, message) => ctx.addIssue({ code: 'custom', path: [field], message });
+  if (!personal && (paymentMethod || paymentEntity)) {
+    issue('paymentMethod', 'El medio de pago solo aplica a movimientos personales.');
+  } else if (body.type === 'ingreso' && debtMethods.includes(paymentMethod)) {
+    issue('paymentMethod', 'Elige efectivo o transferencia bancaria para un ingreso.');
+  } else if (paymentMethod && paymentMethod !== 'cash') {
+    const entity = paymentEntitySchema.safeParse(paymentEntity);
+    if (!entity.success) issue('paymentEntity', entity.error.issues[0].message);
+    else if (!entity.data.trim()) issue('paymentEntity', 'La entidad es obligatoria para este medio de pago.');
+  }
+  if (body.debtPaymentDay !== undefined && paymentMethod !== 'credit') {
+    issue('debtPaymentDay', 'El día de pago solo aplica a créditos.');
+  }
+  if ((body.installmentCount !== 1 || body.firstInstallmentDueOn !== undefined) && !debtMethods.includes(paymentMethod)) {
+    issue('installmentCount', 'Las cuotas solo aplican a créditos o tarjetas de crédito.');
+  }
+}
+
+const normalizePaymentDetails = (body) => ({
+  ...body,
+  paymentEntity: body.paymentMethod && body.paymentMethod !== 'cash' ? paymentEntitySchema.parse(body.paymentEntity).trim() : null,
+  debtPaymentDay: body.paymentMethod === 'credit' ? body.debtPaymentDay ?? null : null,
+  installmentCount: debtMethods.includes(body.paymentMethod) ? body.installmentCount : 1,
+  firstInstallmentDueOn: debtMethods.includes(body.paymentMethod) ? body.firstInstallmentDueOn ?? null : null,
+});
+
+const transaction = movement.superRefine((body, ctx) => {
+  checkPaymentDetails(body, ctx, body.visibility !== 'shared');
+}).transform(normalizePaymentDetails);
+
+const supabaseTransaction = movement.extend({
   categoryId: c.id.optional(),
-  visibility: z.enum(['shared', 'personal']).optional(),
   personalCategory: z.string().trim().max(60).optional(),
-  sourceType: transaction.shape.type.optional(),
+  sourceType: movement.shape.type.optional(),
 }).superRefine((body, ctx) => {
+  checkPaymentDetails(body, ctx, body.visibility === 'personal');
   if (body.visibility === 'personal') {
     if (body.categoryId || body.memberId) ctx.addIssue({ code: 'custom', path: ['categoryId'], message: 'Usa una categoría personal.' });
   } else if (!body.categoryId || body.personalCategory) {
     ctx.addIssue({ code: 'custom', path: ['categoryId'], message: 'Elige una categoría del hogar.' });
   }
+}).transform(normalizePaymentDetails);
+
+const debt = z.object({
+  description: c.text('La descripción', 120),
+  entityName: c.text('La entidad', 80).transform((value) => value.trim()).pipe(z.string().min(1, 'La entidad es obligatoria.')),
+  paymentMethod: z.enum(debtMethods),
+  amount: c.money('El monto'),
+  occurredOn: c.dateStr,
+  note: c.optionalText('La nota', 300).default(''),
+  paymentDay: z.number().int().min(1).max(31).nullable().optional().default(null),
+  installmentCount: z.number().int().min(1).max(360).optional().default(1),
+  firstInstallmentDueOn: c.dateStr.nullable().optional().default(null),
+}).superRefine((value, ctx) => {
+  if (value.installmentCount > 1 && !value.firstInstallmentDueOn) ctx.addIssue({ code: 'custom', path: ['firstInstallmentDueOn'], message: 'Indica la fecha de la primera cuota.' });
+});
+const paymentSchedule = z.object({
+  entityName: c.text('La entidad', 80).transform((value) => value.trim()).pipe(z.string().min(1, 'La entidad es obligatoria.')),
+  paymentMethod: z.enum(debtMethods),
+  cutoffDay: z.number().int().min(1).max(31).nullable().optional(),
+  paymentDay: z.number().int().min(1).max(31),
+}).superRefine((value, ctx) => {
+  if (value.paymentMethod === 'credit_card' && !value.cutoffDay) ctx.addIssue({ code: 'custom', path: ['cutoffDay'], message: 'El día de corte es obligatorio para una tarjeta.' });
+});
+const debtPaymentDay = z.object({ paymentDay: z.number().int().min(1).max(31).nullable() });
+const debtPayment = z.object({
+  amount: c.money('El abono'),
+  paidOn: c.dateStr,
+  paymentMethod: z.enum(paymentMethods).default('transfer'),
+  note: c.optionalText('La nota', 300).default(''),
+  full: z.boolean().default(false),
+});
+const debtQuery = z.object({
+  status: z.enum(['pending', 'partial', 'paid', 'active']).optional(),
+  entity: c.text('La entidad', 80).optional(),
+  paymentMethod: z.enum(debtMethods).optional(),
+  q: c.text('La búsqueda', 120).optional(),
+  sort: z.enum(['date', 'due']).optional(),
 });
 
 const txQuery = z.object({
@@ -272,4 +350,4 @@ const admin = {
     .refine((v) => v.role !== undefined || v.isActive !== undefined, 'No hay cambios para aplicar.'),
 };
 
-module.exports = { auth, settings, personalFinance, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, txQuery, financialTxQuery, periodQuery, financialPeriodQuery, financialScope, reportExportQuery, invitationCode, invitationSettings, ownershipTransfer, contributionRules, recurringExpense, recurringPeriod, admin, CURRENCIES, ROLES };
+module.exports = { auth, settings, personalFinance, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, debt, debtPayment, debtQuery, paymentSchedule, debtPaymentDay, txQuery, financialTxQuery, periodQuery, financialPeriodQuery, financialScope, reportExportQuery, invitationCode, invitationSettings, ownershipTransfer, contributionRules, recurringExpense, recurringPeriod, admin, CURRENCIES, ROLES };

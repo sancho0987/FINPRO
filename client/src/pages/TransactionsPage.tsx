@@ -4,6 +4,7 @@ import { api } from '../api';
 import { Avatar } from '../components/Avatar';
 import { Dialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
+import { PaymentPill } from '../components/PaymentDetails';
 import { ReportExport } from '../components/ReportExport';
 import { TransactionModal } from '../components/TransactionModal';
 import { useAuth } from '../contexts/AuthContext';
@@ -113,6 +114,7 @@ function TransactionsView() {
             const description = transaction.description || 'Sin descripción';
             return <tr key={transaction.id}>
               <td className="c-desc"><div className="cellflex"><span>{description}</span>{transaction.isAnt && <span className="pill" title="Gasto hormiga">🐜 hormiga</span>}</div>
+                <PaymentPill transaction={transaction} />
                 {transaction.note && <div className="faint">{transaction.note}</div>}{transaction.authorName && <div className="sub">Registrado por {transaction.authorName}</div>}</td>
               <td className="sub c-cat"><span className="cellflex"><span className="dot" style={accent(transaction.category?.color ?? '#64748b')} />{transaction.category?.emoji} {transaction.category?.name ?? 'Sin categoría'}</span></td>
               <td className="sub c-mem">{personal ? 'Solo tú' : transaction.member ? <span className="member-cell"><Avatar name={transaction.member.name} value={transaction.member.avatar} size={25} color={transaction.member.color} showDefault />{transaction.member.name}</span> : <span className="faint">Sin asignar</span>}</td>
@@ -131,7 +133,9 @@ function TransactionsView() {
     </section>
     {editor && <TransactionModal transaction={editor === 'new' ? undefined : editor} onClose={() => setEditor(undefined)} onSaved={refresh} />}
     {removing && <Dialog title="Eliminar movimiento" busy={busy} onClose={() => setRemoving(undefined)}>
-      <p>Se eliminará «{removing.description}» por {money(removing.amount, currency)}.</p>{error && <p className="form-error" role="alert">{error}</p>}
+      <p>Se eliminará «{removing.description}» por {money(removing.amount, currency)}.</p>
+      {removing.debtId && <p className="msg">También se eliminarán la deuda vinculada y su historial de abonos.</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
       <div className="actions modal-actions"><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setRemoving(undefined)}>Cancelar</button><button type="button" className="btn btn-danger" disabled={busy} onClick={() => void remove()}>Eliminar</button></div>
     </Dialog>}
     {exporting && <ReportExport title="Exportar movimientos" label={label} params={{ ...filters, ...periodQuery(period!), months: 1 }} csvParams={filters}

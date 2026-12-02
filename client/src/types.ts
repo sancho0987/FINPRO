@@ -98,6 +98,74 @@ export interface RecurringExpense {
   applied: boolean;
 }
 
+export type DebtMethod = 'credit' | 'credit_card';
+export type DebtPaymentMethod = 'cash' | 'transfer';
+export type PaymentMethod = DebtMethod | DebtPaymentMethod;
+export type DebtStatus = 'pending' | 'partial' | 'paid';
+
+export interface Debt {
+  id: string | number;
+  expenseId: string | number | null;
+  description: string;
+  entityName: string;
+  paymentMethod: DebtMethod;
+  status: DebtStatus;
+  occurredOn: string;
+  note: string;
+  originalAmountCents: number;
+  paidAmountCents: number;
+  remainingAmountCents: number;
+  cutoffDate?: string | null;
+  dueDate?: string | null;
+  paymentDay?: number | null;
+  dueStatus?: 'overdue' | 'soon' | 'upcoming' | null;
+  installmentCount?: number;
+  firstDueOn?: string | null;
+  nextPaymentAmountCents?: number;
+  nextInstallmentNumber?: number;
+  installments?: DebtInstallment[];
+}
+
+export interface DebtInstallment {
+  id: string | number;
+  installmentNumber: number;
+  dueOn: string;
+  amountCents: number;
+  paidAmountCents: number;
+  remainingAmountCents: number;
+  status: DebtStatus;
+}
+
+export interface PaymentSchedule {
+  id: string | number;
+  entityName: string;
+  paymentMethod: DebtMethod;
+  cutoffDay: number | null;
+  paymentDay: number;
+}
+
+export interface DebtPayment {
+  id: string | number;
+  amountCents: number;
+  paidOn: string;
+  paymentMethod: DebtPaymentMethod;
+  note: string;
+}
+
+export interface DebtTotals {
+  totalOriginal: number;
+  totalPaid: number;
+  totalRemaining: number;
+  pendingCount: number;
+  paidCount: number;
+}
+
+export interface DebtList {
+  items: Debt[];
+  schedules: PaymentSchedule[];
+  summary: DebtTotals & { dueThisMonth?: number; overdueFromPreviousMonths?: number; dueThisMonthByEntity?: Array<{ entityName: string; paymentMethod: DebtMethod; amount: number }>; byEntity: Array<DebtTotals & { entityName: string; schedules?: PaymentSchedule[]; nextDueDate?: string | null; cutoffRemaining?: number; laterRemaining?: number }> };
+}
+
 export interface Transaction {
   id: string;
   type: 'gasto' | 'ingreso';
@@ -115,6 +183,12 @@ export interface Transaction {
   category?: Category;
   member?: Member | null;
   visibility?: FinancialScope;
+  paymentMethod?: PaymentMethod | null;
+  paymentEntity?: string | null;
+  debtPaymentDay?: number | null;
+  installmentCount?: number;
+  firstInstallmentDueOn?: string | null;
+  debtId?: Debt['id'] | null;
   personalCategory?: string;
   authorName?: string;
   canEdit?: boolean;

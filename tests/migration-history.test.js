@@ -30,6 +30,11 @@ test('el historial de migraciones Supabase tiene versiones únicas y ordenadas',
     '202611300003_household_assignment_members.sql',
     '202612010001_flexible_household_invitations.sql',
     '202612010002_household_contributions_and_recurring.sql',
+    '202612010004_personal_debts_and_payment_methods.sql',
+    '202612010005_debt_payment_schedules.sql',
+    '202612010006_monthly_debt_payment_days.sql',
+    '202612010007_payment_schedules_by_method.sql',
+    '202612010008_debt_installments.sql',
   ]) {
     assert.ok(files.includes(file), `Falta la migración ${file}`);
   }

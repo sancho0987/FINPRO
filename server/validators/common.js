@@ -39,7 +39,10 @@ const money = (label, { allowZero = false } = {}) =>
     .finite(`${label} debe ser un número.`)
     .refine((n) => (allowZero ? n >= 0 : n > 0), allowZero ? `${label} no puede ser negativo.` : `${label} debe ser mayor que 0.`)
     .refine((n) => n <= 999999999999, `${label} es demasiado grande.`)
-    .refine((n) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6, `${label} admite máximo 2 decimales.`);
+    .refine((n) => {
+      const cents = Math.round(n * 100);
+      return n === cents / 100 || Math.abs(n * 100 - cents) < 1e-6;
+    }, `${label} admite máximo 2 decimales.`);
 
 const dateStr = z
   .string({ message: 'La fecha es obligatoria.' })
