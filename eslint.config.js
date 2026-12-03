@@ -8,6 +8,8 @@ module.exports = [
     ignores: [
       'node_modules/**',
       'client/dist/**',
+      'test-results/**',
+      'playwright-report/**',
       'data/**',
       'legacy/**',
       'FINPRO.html',

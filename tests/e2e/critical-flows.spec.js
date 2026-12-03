@@ -295,6 +295,7 @@ test('el catálogo de entidades configura RappiCard y BBVA antes del primer movi
 });
 
 test('las fechas configuradas se completan en deuda manual y nuevo movimiento', async ({ page }, testInfo) => {
+  await page.clock.setFixedTime(new Date('2026-12-02T15:00:00Z'));
   await register(page, testInfo);
   await page.goto('/deudas');
   await page.getByRole('button', { name: 'Configurar fechas' }).click();
@@ -530,6 +531,7 @@ test('Resumen muestra todas las categorías y los gráficos de Felipe', async ({
 });
 
 test('las secciones conservan la navegación y caben en cada pantalla', async ({ page }, testInfo) => {
+  test.setTimeout(30_000);
   const pageErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
   page.on('console', (message) => {
@@ -537,19 +539,25 @@ test('las secciones conservan la navegación y caben en cada pantalla', async ({
   });
   await register(page, testInfo);
   const routes = [
-    ['/dashboard', 'Resumen'], ['/gastos', 'Movimientos'], ['/familia', 'Familia'],
+    ['/dashboard', 'Resumen'], ['/gastos', 'Movimientos'], ['/deudas', 'Deudas'], ['/familia', 'Familia'],
     ['/reportes', 'Reportes'], ['/config', 'Configuración'], ['/perfil', 'Mi perfil'],
   ];
-  const widths = testInfo.project.name.startsWith('desktop') ? [1440, 1280, 820] : [390, 320];
-  for (const width of widths) {
-    await page.setViewportSize({ width, height: 720 });
+  const sizes = testInfo.project.name.startsWith('desktop') ? [[1440, 900], [1024, 768], [768, 1024]] : [[667, 375], [390, 844], [320, 640]];
+  for (const [width, height] of sizes) {
+    await page.setViewportSize({ width, height });
+    for (const [path, title] of [['/login', 'Bienvenido de nuevo'], ['/register', 'Crea tu cuenta'],
+      ['/forgot', 'Recupera tu contraseña'], ['/reset?token=ejemplo', 'Crea una nueva contraseña']]) {
+      await page.goto(path);
+      await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible();
+      expect(await page.locator('html').evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(width);
+    }
     for (const [path, title] of routes) {
       await page.goto(path);
       await expect(page.locator('#view h1')).toHaveText(title);
       const nav = page.getByRole('navigation', { name: width > 720 ? 'Navegación principal' : 'Navegación móvil' });
       await expect(nav.getByRole('link')).toHaveCount(5);
       if (width > 720) await expect(page.locator('.sidebar .user-chip')).toBeVisible();
-      if (routes.slice(0, 4).some(([route]) => route === path)) {
+      if (routes.slice(0, 5).some(([route]) => route === path)) {
         await expect(nav.getByRole('link', { name: title })).toHaveAttribute('aria-current', 'page');
       }
       const period = page.getByRole('group', { name: 'Período' });
@@ -600,4 +608,164 @@ test('la pantalla protegida permite reintentar un fallo temporal de sesión', as
   await expect(page).toHaveURL(/\/dashboard$/);
   await page.getByRole('button', { name: 'Reintentar' }).click();
   await expect(page.locator('#view h1')).toHaveText('Resumen');
+});
+
+test('muestra montos largos y deja corregir un abono desde un móvil angosto', async ({ page }, testInfo) => {
+  test.setTimeout(30_000);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await register(page, testInfo);
+  const date = await page.evaluate(() => new Date().toLocaleDateString('en-CA'));
+  const entity = 'Cooperativa' + 'SuperLarga'.repeat(6);
+  const headers = { 'X-Requested-With': 'FINPRO' };
+  const boot = await (await page.request.get('/api/bootstrap')).json();
+  const budget = await page.request.put('/api/settings', {
+    headers, data: { ...boot.settings, monthlyBudget: 999999999999 },
+  });
+  expect(budget.ok()).toBe(true);
+  const debt = await page.request.post('/api/debts', {
+    headers, data: { description: 'Tarjeta de ensayo', entityName: entity, amount: 990000000000,
+      occurredOn: date, paymentMethod: 'credit_card', firstInstallmentDueOn: date, installmentCount: 2 },
+  });
+  expect(debt.ok()).toBe(true);
+  await page.goto('/dashboard');
+  const amount = page.locator('.hero .figure');
+  await expect(amount).toContainText('999.999.999.999');
+  expect(await amount.evaluate((node) => {
+    const text = node.ownerDocument.createRange();
+    text.selectNodeContents(node);
+    return text.getBoundingClientRect().right <= node.closest('.hero').getBoundingClientRect().right;
+  })).toBe(true);
+  await page.goto('/deudas');
+  await page.getByRole('button', { name: 'Abrir historial de ' + entity, exact: true }).click();
+  await expect(page.getByRole('heading', { name: entity, level: 1 })).toBeVisible();
+  expect(await page.locator('html').evaluate((node) => node.scrollWidth)).toBe(320);
+  await page.getByRole('button', { name: 'Registrar abono a tarjeta' }).click();
+  const payment = page.getByRole('dialog');
+  const input = payment.getByLabel('Monto del abono');
+  await input.fill('999000000000');
+  await page.setViewportSize({ width: 320, height: 280 });
+  await payment.getByRole('button', { name: 'Registrar abono', exact: true }).click();
+  const error = payment.getByRole('alert');
+  await expect(error).toContainText('no puede superar el saldo pendiente');
+  await expect.poll(() => error.evaluate((node) => {
+    const { top, bottom } = node.getBoundingClientRect();
+    return top >= 0 && bottom <= node.ownerDocument.defaultView.visualViewport.height;
+  })).toBe(true);
+  await payment.getByRole('button', { name: 'Cancelar' }).click();
+  await expect(payment).toBeHidden();
+});
+
+async function runDefenseDemo(page, testInfo, width, height) {
+  test.setTimeout(45_000);
+  await page.setViewportSize({ width, height });
+  const email = await register(page, testInfo);
+  await page.getByRole('button', { name: 'Menú de usuario' }).click();
+  await page.getByRole('menuitem', { name: 'Cerrar sesión' }).click();
+  await page.getByLabel('Correo electrónico', { exact: true }).fill(email);
+  await page.getByLabel('Contraseña', { exact: true }).fill(password);
+  await page.getByRole('button', { name: 'Iniciar sesión' }).click();
+  await expect(page.getByRole('heading', { name: 'Resumen', level: 1 })).toBeVisible();
+  const first = await page.evaluate(() => {
+    const date = new Date();
+    date.setDate(1);
+    return date.toLocaleDateString('en-CA');
+  });
+  const cardDue = first.slice(0, 8) + '25';
+  const dueLabel = new Intl.DateTimeFormat('es-CO', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+    .format(new Date(cardDue + 'T00:00:00Z'));
+  const openMovement = async (description, amount, type = 'gasto') => {
+    await page.getByRole('button', { name: 'Nuevo movimiento', exact: true }).filter({ visible: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Nuevo movimiento' });
+    if (type === 'ingreso') await dialog.getByRole('radio', { name: 'Ingreso', exact: true }).check();
+    await dialog.getByLabel('Fecha', { exact: true }).fill(first);
+    await dialog.getByLabel('Descripción').fill(description);
+    await dialog.getByLabel('Monto', { exact: true }).fill(amount);
+    return dialog;
+  };
+  const saveMovement = async (dialog) => {
+    await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+    await expect(dialog).toBeHidden();
+  };
+
+  await page.goto('/config');
+  await page.getByLabel('Presupuesto mensual total').fill('600000');
+  await page.getByLabel('Presupuesto de Alimentación', { exact: true }).fill('200000');
+  await page.getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect(page.getByText('Cambios guardados.', { exact: true })).toBeVisible();
+  await page.goto('/dashboard');
+  await saveMovement(await openMovement('Ingreso para sustentación', '1200000', 'ingreso'));
+  const expense = await openMovement('Mercado para sustentación', '120000');
+  await expense.getByLabel('Categoría familiar').selectOption({ label: '🍽️ Alimentación' });
+  await saveMovement(expense);
+  const summary = page.getByRole('region', { name: 'Estado del presupuesto' });
+  await expect(summary).toContainText('1.200.000');
+  await expect(summary).toContainText('120.000');
+  await expect(summary).toContainText('480.000');
+  await expect(summary).toContainText('20% usado');
+  const category = page.getByRole('region', { name: 'Presupuesto por categoría' });
+  await expect(category.getByRole('progressbar', { name: 'Alimentación' })).toHaveAttribute('aria-valuenow', '60');
+
+  await page.goto('/deudas');
+  for (const method of ['credit', 'credit_card']) {
+    await page.getByRole('button', { name: 'Configurar fechas', exact: true }).click();
+    const schedule = page.getByRole('dialog', { name: 'Configurar fechas' });
+    await schedule.getByLabel('Medio de pago').selectOption(method);
+    await schedule.getByLabel('Entidad').selectOption('BBVA Colombia');
+    if (method === 'credit_card') await schedule.getByLabel('Día de corte').fill('15');
+    await schedule.getByLabel('Día de pago mensual').fill(method === 'credit_card' ? '25' : '18');
+    await schedule.getByRole('button', { name: 'Guardar fechas' }).click();
+    await expect(schedule).toBeHidden();
+  }
+  const purchase = await openMovement('Compra de sustentación en cuotas', '240000');
+  await purchase.getByLabel('Medio de pago').selectOption('credit_card');
+  await purchase.getByLabel('Entidad', { exact: true }).fill('BBVA Colombia');
+  await purchase.getByLabel('Número de cuotas').selectOption('3');
+  await expect(purchase.getByText('y su primer pago es el ' + dueLabel, { exact: false })).toBeVisible();
+  await saveMovement(purchase);
+  await page.getByRole('button', { name: 'Nueva deuda manual' }).click();
+  const manual = page.getByRole('dialog', { name: 'Nueva deuda manual' });
+  await manual.getByLabel('Entidad', { exact: true }).fill('BBVA Colombia');
+  await manual.getByLabel('Descripción').fill('Crédito anterior de sustentación');
+  await manual.getByLabel('Monto original').fill('60000');
+  await manual.getByLabel('Fecha de la deuda', { exact: true }).fill(first);
+  await manual.getByRole('button', { name: 'Guardar deuda' }).click();
+  await page.getByRole('button', { name: 'Abrir historial de BBVA Colombia', exact: true }).click();
+  const credit = page.getByRole('region', { name: 'Crédito de BBVA Colombia', exact: true });
+  const card = page.getByRole('region', { name: 'Tarjeta de crédito de BBVA Colombia', exact: true });
+  await expect(credit).toContainText('Crédito anterior de sustentación');
+  await expect(card).toContainText('Compra de sustentación en cuotas');
+  await expect(card).toContainText('Cuota 1 de 3');
+  const monthAmount = (region) => region.locator('.kpi').filter({ hasText: 'Por pagar este mes' }).locator('dd');
+  await expect(monthAmount(credit)).toContainText('60.000');
+  await expect(monthAmount(card)).toContainText('80.000');
+  await page.getByLabel('Medio de pago', { exact: true }).selectOption('credit_card');
+  await expect(credit).toBeHidden();
+  await card.getByRole('button', { name: 'Registrar abono a tarjeta' }).click();
+  const payment = page.getByRole('dialog', { name: 'Abonar a tarjeta · BBVA Colombia' });
+  await payment.getByLabel('Monto del abono').fill('20000');
+  await payment.getByRole('button', { name: 'Registrar abono', exact: true }).click();
+  await expect(payment).toBeHidden();
+  await expect(monthAmount(card)).toContainText('60.000');
+  await page.getByLabel('Medio de pago', { exact: true }).selectOption('');
+  await expect(monthAmount(credit)).toContainText('60.000');
+
+  await page.goto('/reportes');
+  await expect(page.getByRole('heading', { name: 'Resumen comparativo' })).toBeVisible();
+  await page.getByRole('button', { name: 'Exportar período', exact: true }).click();
+  const [pdf] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('dialog', { name: 'Exportar período' }).getByRole('button', { name: 'Descargar PDF' }).click(),
+  ]);
+  expect(pdf.suggestedFilename()).toMatch(/\.pdf$/);
+  expect(await pdf.failure()).toBeNull();
+  expect(await page.locator('html').evaluate((node) => node.scrollWidth)).toBeLessThanOrEqual(width);
+}
+
+test('recorrido de sustentación en escritorio y móvil vertical', async ({ page }, testInfo) => {
+  const [width, height] = testInfo.project.name.startsWith('desktop') ? [1440, 900] : [390, 844];
+  await runDefenseDemo(page, testInfo, width, height);
+});
+
+test('recorrido de sustentación en móvil horizontal', async ({ page }, testInfo) => {
+  await runDefenseDemo(page, testInfo, 667, 375);
 });

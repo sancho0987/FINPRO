@@ -619,7 +619,8 @@ a:hover {
 /* ── Modal ── */
 .overlay {
   position: fixed;
-  inset: 0;
+  inset: var(--dialog-top, 0px) 0 auto;
+  height: var(--dialog-height, 100dvh);
   z-index: 300;
   display: flex;
   align-items: center;
@@ -632,8 +633,9 @@ a:hover {
 .modal {
   width: 100%;
   max-width: 480px;
-  max-height: calc(100dvh - 32px);
+  max-height: calc(var(--dialog-height, 100dvh) - 32px);
   overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--bg-2);
   border: 1px solid var(--line-2);
   border-radius: var(--r-xl);
@@ -652,9 +654,13 @@ a:hover {
   font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.02em;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
+.modal-head > button { flex-shrink: 0; }
 .modal-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 10px;
   margin-top: 22px;
 }
@@ -685,7 +691,7 @@ a:hover {
   .modal {
     max-width: none;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
-    max-height: 92dvh;
+    max-height: 92%;
     padding: 22px 20px calc(22px + env(safe-area-inset-bottom));
     animation: sheet 0.26s var(--ease);
   }
@@ -750,6 +756,8 @@ a:hover {
   position: fixed;
   z-index: 250;
   min-width: 230px;
+  max-width: calc(100vw - 16px);
+  overflow-y: auto;
   background: var(--bg-2);
   border: 1px solid var(--line-2);
   border-radius: var(--r-lg);
@@ -765,6 +773,7 @@ a:hover {
 .popover .who b {
   display: block;
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 .popover .who span {
   font-size: 12px;

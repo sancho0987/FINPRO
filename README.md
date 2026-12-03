@@ -135,6 +135,41 @@ Si prefieres probar el artefacto de producción localmente, ejecuta
 temporalmente `APP_URL` junto con las URLs autorizadas a `http://localhost:3000`.
 No mezcles ambos modos.
 
+### Sustentación local con SQLite
+
+Ejecuta estos comandos desde la raíz en PowerShell. Instala las dependencias una vez y conserva el archivo temporal si quieres repetir la sesión con los mismos datos ficticios.
+
+```powershell
+npm ci
+npm --prefix client ci
+npm run build
+$env:NODE_ENV = 'development'
+$env:PORT = '4178'
+$env:APP_URL = 'http://127.0.0.1:4178'
+$env:DATABASE_PATH = Join-Path $env:TEMP 'finpro-sustentacion-v1.db'
+$env:SUPABASE_URL = ''
+$env:SUPABASE_ANON_KEY = ''
+$env:GOOGLE_LOGIN_ENABLED = 'false'
+$env:ALLOW_REGISTRATION = 'true'
+$env:COOKIE_SECURE = 'false'
+$env:SMTP_HOST = ''
+$env:RATE_LIMIT_REDIS_URL = ''
+$env:REDIS_URL = ''
+node -e 'const c = require("./server/config"); if (c.useSupabase || c.smtp.enabled || c.redisUrl) throw new Error("El ensayo requiere SQLite y servicios locales"); require("./server/app").createApp().listen(c.port, "127.0.0.1", () => console.log(c.appUrl));'
+```
+
+Abre [FINPRO local](http://127.0.0.1:4178/login) y comprueba [el estado de la API](http://127.0.0.1:4178/api/health). Registra una cuenta con un correo ficticio `@example.test`. Para volver a empezar, usa otra cuenta o cambia el nombre del archivo SQLite.
+
+**Guion de cuatro minutos**
+
+1. **0:00–0:45**. Inicia sesión, registra un ingreso de $1.200.000 y un gasto de $120.000 en Alimentación. Abre Resumen y muestra los totales.
+2. **0:45–1:30**. En Configuración fija $600.000 de presupuesto mensual y $200.000 para Alimentación. Vuelve a Resumen y muestra el 20 % de consumo mensual y el 60 % de la categoría.
+3. **1:30–2:30**. En Deudas configura BBVA Colombia con corte el 15 y pago el 25 para Tarjeta de crédito. Configura también Crédito con pago el 18. Registra una compra de $240.000 en tres cuotas fechada el primer día del mes y verifica el primer pago el 25.
+4. **2:30–3:30**. Registra una deuda manual de Crédito de $60.000 con fecha del primer día. Abre el historial de BBVA y muestra Crédito y Tarjeta de crédito por separado. Abona $20.000 a la tarjeta y comprueba que pasa de $80.000 a $60.000 por pagar este mes.
+5. **3:30–4:00**. Abre Reportes y descarga el PDF del período.
+
+SQLite cubre el recorrido financiero completo sin conexión. Para hogares compartidos, invitaciones y recuperación por correo de Supabase, usa la instancia local con GoTrue y PostgREST que se describe en Pruebas.
+
 ## 6. Recuperación de contraseña y correo (servicio externo)
 
 En SQLite, sin SMTP configurado el enlace de recuperación se imprime en la consola (útil en desarrollo). En Supabase, la confirmación de cuenta y la recuperación usan el servicio de correo de Supabase. Añade `http://localhost:5173/auth-callback.html` (y su equivalente HTTPS de producción) a **Authentication → URL Configuration → Redirect URLs**. Este callback elimina los tokens de la URL, establece solo cookies `httpOnly` y después dirige a la aplicación o al cambio de contraseña. Para producción con SQLite configura SMTP en `.env`:

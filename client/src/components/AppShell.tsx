@@ -34,13 +34,18 @@ export function AppShell() {
     const menu = menuRef.current;
     if (!menuTrigger || !menu) return;
 
+    const viewport = window.visualViewport;
     const place = () => {
       const bounds = menuTrigger.getBoundingClientRect();
       const left = bounds.right > window.innerWidth - 40 ? window.innerWidth - menu.offsetWidth - 12
         : Math.min(Math.max(8, bounds.left), window.innerWidth - menu.offsetWidth - 8);
-      const top = bounds.top > window.innerHeight / 2 ? bounds.top - menu.offsetHeight - 8 : bounds.bottom + 8;
+      const viewportTop = viewport?.offsetTop ?? 0;
+      const viewportHeight = viewport?.height ?? window.innerHeight;
+      const bottom = viewportTop + viewportHeight - 8;
+      menu.style.maxHeight = `${Math.max(0, viewportHeight - 16)}px`;
+      const top = bounds.bottom + 8 + menu.offsetHeight <= bottom ? bounds.bottom + 8 : bounds.top - menu.offsetHeight - 8;
       menu.style.left = `${Math.max(8, left)}px`;
-      menu.style.top = `${Math.max(8, top)}px`;
+      menu.style.top = `${Math.max(viewportTop + 8, Math.min(top, bottom - menu.offsetHeight))}px`;
     };
     const closeOutside = (event: PointerEvent) => {
       if (event.target instanceof Node && !menu.contains(event.target) && !menuTrigger.contains(event.target)) setMenuTrigger(null);
@@ -55,11 +60,15 @@ export function AppShell() {
     menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
     window.addEventListener('resize', place);
     window.addEventListener('scroll', place);
+    viewport?.addEventListener('resize', place);
+    viewport?.addEventListener('scroll', place);
     document.addEventListener('pointerdown', closeOutside);
     document.addEventListener('keydown', closeEscape);
     return () => {
       window.removeEventListener('resize', place);
       window.removeEventListener('scroll', place);
+      viewport?.removeEventListener('resize', place);
+      viewport?.removeEventListener('scroll', place);
       document.removeEventListener('pointerdown', closeOutside);
       document.removeEventListener('keydown', closeEscape);
     };

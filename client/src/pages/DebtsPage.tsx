@@ -212,12 +212,12 @@ function CardPaymentDialog({ action, currency, onClose, onSaved }: { action: Ext
   };
   return <Dialog title={action.full ? `Pagar total · ${action.entityName}` : `Abonar a tarjeta · ${action.entityName}`} onClose={onClose} busy={busy}>
     <p className="sub">El pago se distribuye desde la cuota pendiente más próxima entre todas las compras de esta tarjeta.</p>
-    <form className="form-grid" onSubmit={submit}>
+    <form onSubmit={submit}>
       <p className="payment-cycle-summary"><span>Saldo total de la tarjeta</span><strong>{money(total, currency)}</strong></p>
       <label className="field">Monto del abono<input className="input" name="amount" type="number" min="0.01" step="0.01" defaultValue={action.full ? total : ''} readOnly={action.full} required /></label>
       <div className="form-row"><label className="field">Fecha del abono<input className="input" name="date" type="date" defaultValue={today()} required /></label><label className="field">Medio de pago<select className="select" name="paymentMethod" defaultValue="transfer">{debtPaymentMethods.map((method) => <option key={method} value={method}>{paymentLabels[method]}</option>)}</select></label></div>
       <label className="field">Nota (opcional)<input className="input" name="note" maxLength={300} /></label>
-      {error && <p className="form-error">{error}</p>}<div className="modal-actions"><button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancelar</button><button className="btn btn-primary" disabled={busy}>{action.full ? 'Pagar total de tarjeta' : 'Registrar abono'}</button></div>
+      {error && <p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancelar</button><button className="btn btn-primary" disabled={busy}>{action.full ? 'Pagar total de tarjeta' : 'Registrar abono'}</button></div>
     </form>
   </Dialog>;
 }

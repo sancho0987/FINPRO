@@ -63,7 +63,7 @@ export function UsersPage() {
         <select className="select" aria-label="Rol" value={role} onChange={(event) => { setRole(event.target.value); setPage(1); }}><option value="">Todos los roles</option><option value="admin">Administradores</option><option value="user">Usuarios</option></select>
         <select className="select" aria-label="Estado" value={status} onChange={(event) => { setStatus(event.target.value); setPage(1); }}><option value="">Todos los estados</option><option value="active">Activos</option><option value="inactive">Desactivados</option></select>
       </form>
-      {list.items.length ? <><div className="table-wrap"><table className="table stack-m"><thead><tr><th>Usuario</th><th>Rol</th><th>Estado</th><th>Registro</th><th className="r">Movimientos</th><th><span className="sr-only">Acciones</span></th></tr></thead>
+      {list.items.length ? <><div className="table-wrap" tabIndex={0} role="region" aria-label="Tabla de usuarios"><table className="table stack-m"><thead><tr><th>Usuario</th><th>Rol</th><th>Estado</th><th>Registro</th><th className="r">Movimientos</th><th><span className="sr-only">Acciones</span></th></tr></thead>
         <tbody>{list.items.map((entry) => {
           const isMe = entry.id === user?.id;
           const canManage = !isMe && !entry.isOwner && (manageAdmins || entry.role === 'user');

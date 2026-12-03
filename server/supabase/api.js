@@ -193,21 +193,29 @@ async function readTransactions(req, { from, to, type, categoryId, memberId, q, 
   if (visibility !== 'personal' && !req.householdId) return [];
   const rows = [];
   const pageSize = 1000;
-  for (let offset = 0; ; offset += pageSize) {
+  let excludeDebt = visibility === 'personal' && !includeDebt;
+  for (let offset = 0; ;) {
     let query = (visibility === 'personal'
       ? ownPrivateTransactions(req, columns)
       : req.supabase.from('transactions').select(columns).eq('household_id', req.householdId))
       .order('date', { ascending: true }).order('id', { ascending: true }).range(offset, offset + pageSize - 1);
-    if (visibility === 'personal' && !includeDebt) query = query.is('debt_id', null);
+    if (excludeDebt) query = query.is('debt_id', null);
     if (from) query = query.gte('date', from);
     if (to) query = query.lte('date', to);
     if (type) query = query.eq('type', type);
     if (categoryId) query = query.eq('category_id', categoryId);
     if (memberId === 'none') query = query.is('family_member_id', null);
     else if (memberId) query = query.eq('family_member_id', memberId);
-    const page = check(await query, 'No se pudieron cargar los movimientos.');
+    const result = await query;
+    if (excludeDebt && ['42703', 'PGRST204'].includes(result.error?.code) && /\bdebt_id\b/i.test(result.error.message ?? '')) {
+      // Before the debt migration, there are no linked purchases to exclude.
+      excludeDebt = false;
+      continue;
+    }
+    const page = check(result, 'No se pudieron cargar los movimientos.');
     rows.push(...page);
     if (page.length < pageSize) break;
+    offset += pageSize;
   }
   const needle = q?.trim().toLocaleLowerCase();
   const min = minAmount === undefined ? undefined : toCents(minAmount);

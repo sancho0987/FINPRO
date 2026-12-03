@@ -108,7 +108,7 @@ function TransactionsView() {
         <div className="summary-line"><span><b>{result.total}</b> movimiento(s)</span><span>Ingresos <b style={{ color: 'var(--brand)' }}>{money(result.totals?.income ?? 0, currency)}</b></span><span>Gastos <b style={{ color: 'var(--danger)' }}>{money(result.totals?.expense ?? 0, currency)}</b></span>
           {hasFilters && <button type="button" className="btn btn-sm btn-ghost" onClick={clear}>Limpiar filtros</button>}</div>
         {result.items.length ? <>
-          <div className="table-wrap"><table className="table stack-m tx-table"><thead><tr>
+          <div className="table-wrap" tabIndex={0} role="region" aria-label="Tabla de movimientos"><table className="table stack-m tx-table"><thead><tr>
             <th>{sort('description', 'Descripción')}</th><th>Categoría</th><th>{personal ? 'Visibilidad' : 'Miembro'}</th><th>{sort('date', 'Fecha')}</th><th className="r">{sort('amount', 'Monto')}</th><th><span className="sr-only">Acciones</span></th>
           </tr></thead><tbody>{result.items.map((transaction) => {
             const description = transaction.description || 'Sin descripción';

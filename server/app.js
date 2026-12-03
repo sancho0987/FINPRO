@@ -49,7 +49,10 @@ function createApp() {
     res.sendFile(clientIndex);
   });
   for (const [legacy, canonical] of [['/login.html', '/login'], ['/register.html', '/register'], ['/forgot.html', '/forgot'], ['/reset.html', '/reset']]) {
-    app.get(legacy, (_req, res) => res.redirect(308, canonical));
+    app.get(legacy, (req, res) => {
+      const queryStart = req.originalUrl.indexOf('?');
+      res.redirect(308, canonical + (queryStart < 0 ? '' : req.originalUrl.slice(queryStart)));
+    });
   }
   app.get('/oauth-callback.html', (_req, res) => {
     res.setHeader('Cache-Control', 'no-store');

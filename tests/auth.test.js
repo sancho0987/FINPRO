@@ -126,6 +126,9 @@ describe('Recuperación de contraseña', () => {
     assert.equal(res.status, 200);
     assert.equal(outbox.length, before + 1);
     const token = new URL(outbox[outbox.length - 1].link).searchParams.get('token');
+    const previousLink = await request(app).get('/reset.html').query({ token });
+    assert.equal(previousLink.status, 308);
+    assert.equal(new URL(previousLink.headers.location, 'http://localhost').searchParams.get('token'), token);
 
     const reset = await agent().post('/api/auth/reset-password').send({ token, password: 'NuevaClave99' });
     assert.equal(reset.status, 200);

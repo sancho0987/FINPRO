@@ -408,6 +408,40 @@ test('La lista Supabase conserva la carga cuando la migración de la RPC aún no
   });
 });
 
+test('Supabase conserva la lectura privada antes de migrar las deudas', async () => {
+  const reads = [];
+  const user = { id: 'cuenta-propia' };
+  const row = { id: 'movimiento', created_by: user.id, household_id: null, type: 'gasto', amount_cents: 2500 };
+  const req = { user, supabase: { from(table) {
+    if (table === 'personal_finance_settings') {
+      return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }) };
+    }
+    if (table === 'profiles') return { select: () => ({ in: async () => ({ data: [] }) }) };
+    assert.equal(table, 'transactions');
+    const filters = [];
+    reads.push(filters);
+    return {
+      select() { return this; },
+      order() { return this; },
+      range() { return this; },
+      is(key, value) { filters.push([key, value]); return this; },
+      eq(key, value) { filters.push([key, value]); return this; },
+      then(resolve) {
+        return Promise.resolve(filters.some(([key]) => key === 'debt_id')
+          ? { error: { code: '42703', message: 'column transactions.debt_id does not exist' } }
+          : { data: [row] }).then(resolve);
+      },
+    };
+  } } };
+  const result = await pageTransactions(req, { visibility: 'personal', type: 'gasto' });
+  assert.equal(result.total, 1);
+  assert.equal(result.totals.expense, 25);
+  assert.deepEqual(reads, [
+    [['household_id', null], ['created_by', user.id], ['debt_id', null], ['type', 'gasto']],
+    [['household_id', null], ['created_by', user.id], ['type', 'gasto']],
+  ]);
+});
+
 test('La migración mensual es aditiva y reinicia el presupuesto global al borrar datos', () => {
   const sql = readFileSync('supabase/migrations/202611270003_add_monthly_budget.sql', 'utf8');
   assert.match(sql, /add column if not exists monthly_budget_cents bigint not null default 0/i);

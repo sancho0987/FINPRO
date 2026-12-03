@@ -12,7 +12,7 @@ module.exports = async function verifyReactFinance({ a, b, origin, suffix, passw
     await page.getByLabel('Nombre', { exact: true }).fill(name);
     await page.getByLabel('Correo electrónico').fill(`${alias}-${suffix}@example.test`);
     await page.getByLabel('Contraseña', { exact: true }).fill(password);
-    await page.getByLabel('Confirmar contraseña').fill(password);
+    await page.getByLabel('Confirmar contraseña', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Crear cuenta' }).click();
     await page.getByRole('heading', { level: 1, name: 'Resumen' }).waitFor();
     return request(page, 'GET', '/api/bootstrap', 200);
@@ -58,8 +58,8 @@ module.exports = async function verifyReactFinance({ a, b, origin, suffix, passw
   await finance.waitFor({ state: 'hidden' });
   await a.reload();
   await a.getByRole('button', { name: 'Presupuesto personal', exact: true }).click();
-  assert.equal(await finance.getByLabel('Presupuesto mensual').inputValue(), '170500');
-  assert.equal(await finance.getByLabel(/Alimentación/).inputValue(), '25000');
+  assert.equal(await finance.getByLabel('Presupuesto mensual').inputValue(), '170.500');
+  assert.equal(await finance.getByLabel(/Alimentación/).inputValue(), '25.000');
   await finance.getByRole('button', { name: 'Cerrar' }).click();
   const budgetCategories = a.getByRole('region', { name: 'Presupuesto por categoría' });
   await budgetCategories.getByText('Vivienda', { exact: false }).waitFor();
