@@ -15,9 +15,13 @@ const ReportsPage = lazy(async () => ({ default: (await import('./pages/ReportsP
 const DebtsPage = lazy(async () => ({ default: (await import('./pages/DebtsPage')).DebtsPage }));
 
 function Protected() {
-  const { loading, user } = useAuth();
+  const { loading, user, bootstrapError, retryBootstrap } = useAuth();
   const location = useLocation();
   if (loading) return <main className="auth-main"><div className="auth-card">Cargando…</div></main>;
+  if (bootstrapError) return <main className="auth-main"><div className="auth-card">
+    <p className="form-error" role="alert">{bootstrapError}</p>
+    <button className="btn btn-primary" type="button" onClick={retryBootstrap}>Reintentar</button>
+  </div></main>;
   if (!user) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />;
   return <AppShell />;
 }

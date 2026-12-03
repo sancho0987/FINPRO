@@ -54,6 +54,7 @@ export interface Household {
   role: 'owner' | 'admin' | 'member' | null;
   inactive: boolean;
   archived: boolean;
+  archivedHomes?: Array<{ id: string; name: string; createdAt: string }>;
   canRequest: boolean;
   requestStatus: string | null;
   codeExpiresAt: string | null;
@@ -75,27 +76,6 @@ export interface FamilyMovement {
   authorName: string | null;
   canEdit: boolean;
   canDelete: boolean;
-}
-
-export interface HouseholdSettlement {
-  mode: 'equal' | 'custom';
-  totalExpenses: number;
-  settleable: number;
-  unattributed: number;
-  members: Array<{ userId: string; name: string; avatar?: unknown; sharePct: number | null; paid: number; expected: number; net: number }>;
-  transfers: Array<{ fromUserId: string; fromName: string; toUserId: string; toName: string; amount: number }>;
-}
-
-export interface RecurringExpense {
-  id: string;
-  categoryId: string;
-  memberId: string | null;
-  description: string;
-  amount: number;
-  dueDay: number;
-  isActive: boolean;
-  lastAppliedPeriod: string | null;
-  applied: boolean;
 }
 
 export type DebtMethod = 'credit' | 'credit_card';
@@ -163,7 +143,7 @@ export interface DebtTotals {
 export interface DebtList {
   items: Debt[];
   schedules: PaymentSchedule[];
-  summary: DebtTotals & { dueThisMonth?: number; overdueFromPreviousMonths?: number; dueThisMonthByEntity?: Array<{ entityName: string; paymentMethod: DebtMethod; amount: number }>; byEntity: Array<DebtTotals & { entityName: string; schedules?: PaymentSchedule[]; nextDueDate?: string | null; cutoffRemaining?: number; laterRemaining?: number }> };
+  summary: DebtTotals & { dueThisMonth?: number; overdueFromPreviousMonths?: number; dueThisMonthByEntity?: Array<{ entityName: string; paymentMethod: DebtMethod; amount: number }>; byEntityMethod?: Array<DebtTotals & { entityName: string; paymentMethod: DebtMethod; dueThisMonth: number; overdueFromPreviousMonths: number; withoutPaymentDate: number }>; byEntity: Array<DebtTotals & { entityName: string; schedules?: PaymentSchedule[]; nextDueDate?: string | null; cutoffRemaining?: number; laterRemaining?: number }> };
 }
 
 export interface Transaction {

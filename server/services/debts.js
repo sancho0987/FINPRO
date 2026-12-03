@@ -1,5 +1,6 @@
 'use strict';
-const { conflict, notFound } = require('../utils/errors');
+const { badRequest, conflict, notFound } = require('../utils/errors');
+const { toCents } = require('../utils/money');
 
 const conflictMessages = {
   DEBT_HAS_PAYMENTS: 'Esta compra ya tiene abonos registrados en Deudas. Elimina los abonos primero.',
@@ -35,6 +36,9 @@ const addMonths = (date, amount) => {
 
 function installmentPlan(totalCents, count, firstDueOn) {
   if (!Number.isInteger(count) || count < 1 || count > 360) throw new TypeError('Número de cuotas inválido.');
+  if (!Number.isSafeInteger(totalCents) || totalCents < count) {
+    throw badRequest('Cada cuota debe tener al menos un centavo.', { installmentCount: 'Reduce el número de cuotas.' });
+  }
   dateParts(firstDueOn);
   const base = Math.floor(Number(totalCents) / count);
   const last = Number(totalCents) - base * (count - 1);
@@ -72,6 +76,32 @@ const monthlyPaymentDate = (today, paymentDay) => {
   const { year, month } = dateParts(today);
   return dateString(dayInMonth(year, month, paymentDay));
 };
+
+function firstMonthlyPaymentDate(occurredOn, paymentDay) {
+  const due = monthlyPaymentDate(occurredOn, paymentDay);
+  if (!due || due >= occurredOn) return due;
+  const { year, month } = monthShift(dateParts(occurredOn), 1);
+  return dateString(dayInMonth(year, month, paymentDay));
+}
+
+function purchaseInstallmentPlan(body, existing, schedules) {
+  const method = body.paymentMethod === undefined ? existing?.paymentMethod : body.paymentMethod;
+  if (body.type !== 'gasto' || !['credit', 'credit_card'].includes(method)) return null;
+  const entity = body.paymentMethod === undefined ? existing?.paymentEntity : body.paymentEntity;
+  const sameEntity = method === existing?.paymentMethod && entityKey(entity) === entityKey(existing.paymentEntity);
+  const count = body.installmentCount ?? existing?.installmentCount ?? 1;
+  const schedule = body.newPaymentSchedule || schedules.find((item) => scheduleKey(item.entity_name, item.payment_method) === scheduleKey(entity, method));
+  const previousDate = sameEntity ? existing.firstInstallmentDueOn : null;
+  const cutoffDay = schedule?.cutoffDay ?? schedule?.cutoff_day;
+  const paymentDay = body.debtPaymentDay ?? (sameEntity ? existing.debtPaymentDay : null) ?? schedule?.paymentDay ?? schedule?.payment_day;
+  const firstDueOn = body.firstInstallmentDueOn || previousDate || (method === 'credit_card' && cutoffDay
+    ? computeCardCycleDates(body.date, cutoffDay, paymentDay).dueDate
+    : firstMonthlyPaymentDate(body.date, paymentDay)) || existing?.firstInstallmentDueOn;
+  if (!firstDueOn && count > 1) {
+    throw badRequest('Configura el día de pago o indica la fecha de la primera cuota.', { firstInstallmentDueOn: 'Indica la fecha de la primera cuota.' });
+  }
+  return firstDueOn ? installmentPlan(toCents(body.amount), count, firstDueOn) : null;
+}
 
 function debtDto(row) {
   const original = BigInt(row.original_amount_cents);
@@ -124,12 +154,27 @@ function listDebts(rows, filters, scheduleRows = [], installmentRows = []) {
   const currentMonth = currentDay.slice(0, 7);
   const debtsById = new Map(rows.map((row) => [String(row.id), row]));
   const dueThisMonthByEntity = new Map();
-  let legacyMonthDue = 0n;
-  let legacyOverdue = 0n;
+  const byEntityMethod = new Map();
+  let monthDue = 0n;
+  let overdue = 0n;
+  const datedInstallments = new Set();
+  const methodSummary = (row) => {
+    const key = `${entityKey(row.entity_name)}:${row.payment_method}`;
+    const entry = byEntityMethod.get(key) ?? { entityName: row.entity_name, paymentMethod: row.payment_method,
+      dueThisMonth: 0n, overdueFromPreviousMonths: 0n, withoutPaymentDate: 0n, ...emptyTotals() };
+    byEntityMethod.set(key, entry);
+    return entry;
+  };
   const addDueThisMonth = (row, remaining) => {
-    const key = `${row.entity_name}:${row.payment_method}`;
+    monthDue += remaining;
+    const key = scheduleKey(row.entity_name, row.payment_method);
     const entry = dueThisMonthByEntity.get(key) ?? { entityName: row.entity_name, paymentMethod: row.payment_method, amount: 0n };
     entry.amount += remaining; dueThisMonthByEntity.set(key, entry);
+    methodSummary(row).dueThisMonth += remaining;
+  };
+  const addPreviousMonth = (row, remaining) => {
+    overdue += remaining;
+    methodSummary(row).overdueFromPreviousMonths += remaining;
   };
   const search = fold(filters.q || '');
   const entityFilter = fold(filters.entity || '');
@@ -138,17 +183,22 @@ function listDebts(rows, filters, scheduleRows = [], installmentRows = []) {
     addDebt(total, row);
     if (!entities.has(entity)) entities.set(entity, { entityName: row.entity_name, schedules: schedules.filter((schedule) => entityKey(schedule.entityName) === entity), dueDates: [], dueAmounts: [], ...emptyTotals() });
     addDebt(entities.get(entity), row);
+    addDebt(methodSummary(row), row);
     const calendar = (installmentsByDebt.get(String(row.id)) ?? []).sort((a, b) => a.installmentNumber - b.installmentNumber);
     const calendarEnabled = Boolean(row.first_due_on) || Number(row.installment_count ?? 1) > 1;
     const hasCalendar = calendarEnabled && calendar.length > 0;
     const schedule = schedulesByEntity.get(scheduleKey(row.entity_name, row.payment_method));
+    if (hasCalendar) datedInstallments.add(String(row.id));
+    const cycle = row.payment_method === 'credit_card' && schedule?.cutoffDay
+      ? computeCardCycleDates(row.occurred_on, schedule.cutoffDay, schedule.paymentDay) : null;
+    const originalDue = row.due_date;
+    const legacyDue = originalDue && (row.payment_day == null || Number(originalDue.slice(8)) === Number(row.payment_day))
+      ? originalDue : cycle?.dueDate ?? (row.payment_method === 'credit' ? monthlyPaymentDate(currentDay, row.payment_day ?? schedule?.paymentDay) : null);
     if (row.status !== 'paid' && !hasCalendar) {
-      const dueDate = row.payment_method === 'credit_card' && schedule?.cutoffDay
-        ? computeCardCycleDates(row.occurred_on, schedule.cutoffDay, schedule.paymentDay).dueDate
-        : row.payment_method === 'credit' ? monthlyPaymentDate(currentDay, row.payment_day ?? schedule?.paymentDay) : null;
       const remaining = BigInt(row.original_amount_cents) - BigInt(row.paid_amount_cents);
-      if (remaining > 0n && dueDate?.slice(0, 7) === currentMonth) { legacyMonthDue += remaining; addDueThisMonth(row, remaining); }
-      if (remaining > 0n && dueDate && dueDate < `${currentMonth}-01`) legacyOverdue += remaining;
+      if (remaining > 0n && legacyDue?.slice(0, 7) === currentMonth) addDueThisMonth(row, remaining);
+      if (remaining > 0n && legacyDue && legacyDue < `${currentMonth}-01`) addPreviousMonth(row, remaining);
+      if (remaining > 0n && !legacyDue) methodSummary(row).withoutPaymentDate += remaining;
     }
     if (filters.status === 'active' ? row.status === 'paid' : filters.status && row.status !== filters.status) continue;
     if (entityFilter && entity !== entityFilter) continue;
@@ -167,11 +217,9 @@ function listDebts(rows, filters, scheduleRows = [], installmentRows = []) {
       if (row.payment_method === 'credit_card' && schedule?.cutoffDay) {
         debt.cutoffDate = computeCardCycleDates(row.occurred_on, schedule.cutoffDay, schedule.paymentDay).cutoffDate;
       }
-    } else if (row.payment_method === 'credit_card' && schedule?.cutoffDay) {
-      Object.assign(debt, computeCardCycleDates(row.occurred_on, schedule.cutoffDay, schedule.paymentDay));
-    } else if (row.payment_method === 'credit') {
-      const dueDate = monthlyPaymentDate(currentDay, row.payment_day ?? schedule?.paymentDay);
-      if (dueDate) debt.dueDate = dueDate;
+    } else if (legacyDue) {
+      if (cycle) debt.cutoffDate = cycle.cutoffDate;
+      debt.dueDate = legacyDue;
     }
     debt.dueStatus = dueStatus(debt.dueDate, row.status, currentDay);
     if (debt.dueDate && row.status !== 'paid') {
@@ -200,15 +248,19 @@ function listDebts(rows, filters, scheduleRows = [], installmentRows = []) {
   });
   for (const installment of installmentRows) {
     const remaining = BigInt(installment.amount_cents) - BigInt(installment.paid_amount_cents);
-    if (remaining <= 0n || installment.due_on?.slice(0, 7) !== currentMonth) continue;
-    const debt = debtsById.get(String(installment.debt_id)); if (!debt) continue;
-    addDueThisMonth(debt, remaining);
+    if (remaining <= 0n) continue;
+    const key = String(installment.debt_id);
+    if (!datedInstallments.has(key)) continue;
+    const debt = debtsById.get(key);
+    if (installment.due_on?.slice(0, 7) === currentMonth) addDueThisMonth(debt, remaining);
+    else if (installment.due_on < `${currentMonth}-01`) addPreviousMonth(debt, remaining);
   }
-  const monthDue = legacyMonthDue + installmentRows.reduce((sum, row) => row.due_on?.slice(0, 7) === currentMonth ? sum + BigInt(row.amount_cents) - BigInt(row.paid_amount_cents) : sum, 0n);
-  const overdue = legacyOverdue + installmentRows.reduce((sum, row) => row.due_on < `${currentMonth}-01` ? sum + BigInt(row.amount_cents) - BigInt(row.paid_amount_cents) : sum, 0n);
   return { items, schedules, summary: { ...summarize(total), byEntity,
     dueThisMonth: Number(monthDue) / 100, overdueFromPreviousMonths: Number(overdue) / 100,
-    dueThisMonthByEntity: [...dueThisMonthByEntity.values()].map((entry) => ({ ...entry, amount: Number(entry.amount) / 100 })) } };
+    dueThisMonthByEntity: [...dueThisMonthByEntity.values()].map((entry) => ({ ...entry, amount: Number(entry.amount) / 100 })),
+    byEntityMethod: [...byEntityMethod.values()].map((entry) => ({ ...summarize(entry), entityName: entry.entityName, paymentMethod: entry.paymentMethod,
+      dueThisMonth: Number(entry.dueThisMonth) / 100, overdueFromPreviousMonths: Number(entry.overdueFromPreviousMonths) / 100,
+      withoutPaymentDate: Number(entry.withoutPaymentDate) / 100 })) } };
 }
 
 function sortEntities(entities) {
@@ -217,4 +269,4 @@ function sortEntities(entities) {
   return [...unique.values()].sort((a, b) => a.localeCompare(b, 'es'));
 }
 
-module.exports = { debtConflict, debtNotFound, paymentNotFound, debtDto, paymentDto, installmentDto, scheduleDto, listDebts, sortEntities, entityKey, scheduleKey, computeCardCycleDates, monthlyPaymentDate, dueStatus, installmentPlan, addMonths };
+module.exports = { debtConflict, debtNotFound, paymentNotFound, debtDto, paymentDto, installmentDto, scheduleDto, listDebts, sortEntities, entityKey, scheduleKey, computeCardCycleDates, monthlyPaymentDate, dueStatus, installmentPlan, purchaseInstallmentPlan, addMonths };

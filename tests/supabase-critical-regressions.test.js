@@ -424,3 +424,46 @@ test('La migración de movimientos conserva RLS y limita los argumentos de pagin
   assert.match(sql, /limit least\(greatest\(coalesce\(p_limit, 20\), 1\), 100\)/i);
   assert.match(sql, /grant execute on function public\.get_transactions_page/i);
 });
+
+test('Supabase guarda ingresos personales sin columnas exclusivas de gastos', async () => {
+  const app = express();
+  let persisted;
+  let seq = 0;
+  app.use(express.json());
+  app.use((req, _res, next) => {
+    req.user = { id: 'propietario' };
+    req.supabase = {
+      from(table) {
+        switch (table) {
+          case 'incomes':
+            return { insert(values) {
+              assert.equal(Object.hasOwn(values, 'debt_payment_day'), false);
+              assert.equal(Object.hasOwn(values, 'installment_count'), false);
+              persisted = { ...values, id: String(++seq), type: 'ingreso', date: values.occurred_on };
+              return { select: () => ({ single: async () => ({ data: { id: persisted.id } }) }) };
+            } };
+          case 'transactions': {
+            const builder = { eq() { return this; }, is() { return this; }, maybeSingle: async () => ({ data: persisted }) };
+            return { select: () => builder };
+          }
+          case 'personal_finance_settings':
+            return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }) };
+          default:
+            assert.fail('Tabla inesperada: ' + table);
+        }
+      },
+    };
+    next();
+  });
+  makeRouterHandlers(app);
+  app.use(errorHandler);
+  for (const [paymentMethod, paymentEntity] of [['cash', null], ['transfer', 'Nequi']]) {
+    const response = await request(app).post('/transactions').send({
+      type: 'ingreso', visibility: 'personal', amount: 42.15, description: 'Ingreso sintético', date: '2026-12-02',
+      paymentMethod, paymentEntity,
+    }).expect(201);
+    assert.equal(response.body.transaction.paymentMethod, paymentMethod);
+    assert.equal(response.body.transaction.paymentEntity, paymentEntity);
+    assert.equal(persisted.amount_cents, 4215);
+  }
+});

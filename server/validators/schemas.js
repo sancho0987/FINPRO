@@ -157,6 +157,16 @@ const memberAvatar = z.object({ avatar });
 const debtMethods = ['credit', 'credit_card'];
 const paymentMethods = ['cash', 'transfer'];
 const paymentEntitySchema = c.optionalText('La entidad', 80);
+const newPaymentSchedule = z.object({
+  cutoffDay: z.number().int().min(1).max(31).nullable().optional(),
+  paymentDay: z.number().int().min(1).max(31),
+});
+function checkNewSchedule(body, ctx) {
+  if (body.newPaymentSchedule && (!debtMethods.includes(body.paymentMethod)
+    || Boolean(body.newPaymentSchedule.cutoffDay) !== (body.paymentMethod === 'credit_card'))) {
+    ctx.addIssue({ code: 'custom', path: ['newPaymentSchedule'], message: 'Revisa los días de corte y pago para este medio.' });
+  }
+}
 const movement = z.object({
   type: z.enum(['gasto', 'ingreso'], { message: 'Tipo inválido.' }),
   amount: c.money('El monto'),
@@ -169,8 +179,9 @@ const movement = z.object({
   paymentMethod: z.enum([...paymentMethods, ...debtMethods], { message: 'Medio de pago inválido.' }).nullish(),
   paymentEntity: z.string().nullish(),
   debtPaymentDay: z.number().int().min(1).max(31).nullable().optional(),
-  installmentCount: z.number().int().min(1).max(360).optional().default(1),
+  installmentCount: z.number().int().min(1).max(360).optional(),
   firstInstallmentDueOn: c.dateStr.nullable().optional(),
+  newPaymentSchedule: newPaymentSchedule.optional(),
 });
 
 function checkPaymentDetails(body, ctx, personal) {
@@ -188,7 +199,8 @@ function checkPaymentDetails(body, ctx, personal) {
   if (body.debtPaymentDay !== undefined && paymentMethod !== 'credit') {
     issue('debtPaymentDay', 'El día de pago solo aplica a créditos.');
   }
-  if ((body.installmentCount !== 1 || body.firstInstallmentDueOn !== undefined) && !debtMethods.includes(paymentMethod)) {
+  checkNewSchedule(body, ctx);
+  if (((body.installmentCount ?? 1) !== 1 || body.firstInstallmentDueOn !== undefined) && !debtMethods.includes(paymentMethod)) {
     issue('installmentCount', 'Las cuotas solo aplican a créditos o tarjetas de crédito.');
   }
 }
@@ -196,7 +208,7 @@ function checkPaymentDetails(body, ctx, personal) {
 const normalizePaymentDetails = (body) => ({
   ...body,
   paymentEntity: body.paymentMethod && body.paymentMethod !== 'cash' ? paymentEntitySchema.parse(body.paymentEntity).trim() : null,
-  debtPaymentDay: body.paymentMethod === 'credit' ? body.debtPaymentDay ?? null : null,
+  debtPaymentDay: body.paymentMethod === 'credit' ? body.debtPaymentDay : null,
   installmentCount: debtMethods.includes(body.paymentMethod) ? body.installmentCount : 1,
   firstInstallmentDueOn: debtMethods.includes(body.paymentMethod) ? body.firstInstallmentDueOn ?? null : null,
 });
@@ -228,7 +240,9 @@ const debt = z.object({
   paymentDay: z.number().int().min(1).max(31).nullable().optional().default(null),
   installmentCount: z.number().int().min(1).max(360).optional().default(1),
   firstInstallmentDueOn: c.dateStr.nullable().optional().default(null),
+  newPaymentSchedule: newPaymentSchedule.optional(),
 }).superRefine((value, ctx) => {
+  checkNewSchedule(value, ctx);
   if (value.installmentCount > 1 && !value.firstInstallmentDueOn) ctx.addIssue({ code: 'custom', path: ['firstInstallmentDueOn'], message: 'Indica la fecha de la primera cuota.' });
 });
 const paymentSchedule = z.object({
@@ -239,6 +253,7 @@ const paymentSchedule = z.object({
 }).superRefine((value, ctx) => {
   if (value.paymentMethod === 'credit_card' && !value.cutoffDay) ctx.addIssue({ code: 'custom', path: ['cutoffDay'], message: 'El día de corte es obligatorio para una tarjeta.' });
 });
+const scheduleRemoval = z.object({ paymentMethod: z.enum(debtMethods) });
 const debtPaymentDay = z.object({ paymentDay: z.number().int().min(1).max(31).nullable() });
 const debtPayment = z.object({
   amount: c.money('El abono'),
@@ -246,6 +261,9 @@ const debtPayment = z.object({
   paymentMethod: z.enum(paymentMethods).default('transfer'),
   note: c.optionalText('La nota', 300).default(''),
   full: z.boolean().default(false),
+});
+const cardPayment = debtPayment.extend({
+  entityName: c.text('La entidad', 80).transform((value) => value.trim()).pipe(z.string().min(1, 'La entidad es obligatoria.')),
 });
 const debtQuery = z.object({
   status: z.enum(['pending', 'partial', 'paid', 'active']).optional(),
@@ -350,4 +368,4 @@ const admin = {
     .refine((v) => v.role !== undefined || v.isActive !== undefined, 'No hay cambios para aplicar.'),
 };
 
-module.exports = { auth, settings, personalFinance, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, debt, debtPayment, debtQuery, paymentSchedule, debtPaymentDay, txQuery, financialTxQuery, periodQuery, financialPeriodQuery, financialScope, reportExportQuery, invitationCode, invitationSettings, ownershipTransfer, contributionRules, recurringExpense, recurringPeriod, admin, CURRENCIES, ROLES };
+module.exports = { auth, settings, personalFinance, category, categoryBudgets, member, memberAvatar, avatar, transaction, supabaseTransaction, debt, debtPayment, cardPayment, debtQuery, paymentSchedule, scheduleRemoval, debtPaymentDay, txQuery, financialTxQuery, periodQuery, financialPeriodQuery, financialScope, reportExportQuery, invitationCode, invitationSettings, ownershipTransfer, contributionRules, recurringExpense, recurringPeriod, admin, CURRENCIES, ROLES };

@@ -47,7 +47,38 @@ test('distribuye cuotas sin perder centavos y separa lo exigible este mes del sa
   const listed = listDebts([row], { today: '2026-12-02' }, [], installments);
   assert.equal(listed.summary.dueThisMonth, 60000);
   assert.equal(listed.summary.totalRemaining, 260000);
+  const cardTotals = listed.summary.byEntityMethod.find((entry) => entry.entityName === 'Nu' && entry.paymentMethod === 'credit_card');
+  assert.deepEqual(cardTotals && {
+    dueThisMonth: cardTotals.dueThisMonth,
+    overdueFromPreviousMonths: cardTotals.overdueFromPreviousMonths,
+    totalRemaining: cardTotals.totalRemaining,
+  }, { dueThisMonth: 60000, overdueFromPreviousMonths: 0, totalRemaining: 260000 });
   assert.equal(listed.items[0].nextPaymentAmountCents, 6000000);
+});
+
+test('separa por entidad y medio los saldos de las cuotas de este mes', () => {
+  const debts = [
+    { id: 1, expense_id: null, entity_name: 'Bancolombia', payment_method: 'credit', description: 'Crédito',
+      original_amount_cents: 12000000, paid_amount_cents: 2000000, status: 'partial', occurred_on: '2026-12-01',
+      installment_count: 1, first_due_on: '2026-12-10', payment_day: 10, note: '' },
+    { id: 2, expense_id: null, entity_name: 'Bancolombia', payment_method: 'credit_card', description: 'Tarjeta',
+      original_amount_cents: 8000000, paid_amount_cents: 3000000, status: 'partial', occurred_on: '2026-12-01',
+      installment_count: 1, first_due_on: '2026-12-15', payment_day: 15, note: '' },
+  ];
+  const installments = [
+    { id: 1, debt_id: 1, installment_number: 1, due_on: '2026-12-10', amount_cents: 12000000, paid_amount_cents: 2000000, status: 'partial' },
+    { id: 2, debt_id: 2, installment_number: 1, due_on: '2026-12-15', amount_cents: 8000000, paid_amount_cents: 3000000, status: 'partial' },
+  ];
+  const listed = listDebts(debts, { today: '2026-12-02' }, [], installments);
+  const totals = Object.fromEntries(listed.summary.byEntityMethod.map((entry) => [entry.paymentMethod, entry]));
+  assert.deepEqual(
+    { due: totals.credit.dueThisMonth, pending: totals.credit.totalRemaining },
+    { due: 100000, pending: 100000 },
+  );
+  assert.deepEqual(
+    { due: totals.credit_card.dueThisMonth, pending: totals.credit_card.totalRemaining },
+    { due: 50000, pending: 50000 },
+  );
 });
 
 test('valida medios y entidades y crea deudas únicamente para gastos personales a crédito', async () => {
@@ -153,6 +184,21 @@ test('guarda el calendario de cuotas y aplica un abono a la cuota más antigua',
     dueOn: '2026-12-05', amountCents: 10000000, paidAmountCents: 4000000, remainingAmountCents: 6000000, status: 'partial' });
 });
 
+test('aplica un abono de tarjeta al total de la entidad y lo distribuye por cuota', async () => {
+  const { a } = await setup();
+  const create = (description, amount) => a.post(debtsUrl).send({ description, amount, occurredOn: '2026-12-01', entityName: 'Bancolombia',
+    paymentMethod: 'credit_card', installmentCount: 1, firstInstallmentDueOn: '2026-12-15' }).expect(201);
+  const { body: { debt: first } } = await create('Compra uno', 100);
+  const { body: { debt: second } } = await create('Compra dos', 80);
+  await a.post(`${debtsUrl}/card-payments`).send({ entityName: 'Bancolombia', amount: 120, paidOn: '2026-12-02', paymentMethod: 'transfer', note: 'Pago tarjeta' }).expect(201);
+  const { body: { items } } = await a.get(debtsUrl).expect(200);
+  const paid = Object.fromEntries(items.map((debt) => [debt.id, debt.paidAmountCents]));
+  assert.equal(paid[first.id], 10000);
+  assert.equal(paid[second.id], 2000);
+  assert.equal((await a.get(`${debtsUrl}/${first.id}/installments`).expect(200)).body.installments[0].status, 'paid');
+  assert.equal((await a.get(`${debtsUrl}/${second.id}/installments`).expect(200)).body.installments[0].remainingAmountCents, 6000);
+});
+
 test('sincroniza monto, datos, medio, tipo y eliminación de la compra de origen', async () => {
   const { a, movement } = await setup();
   const { body: { transaction } } = await a.post(movementsUrl).send({ ...movement, paymentMethod: 'cash' }).expect(201);
@@ -248,4 +294,78 @@ test('guarda fechas por entidad, calcula la tarjeta y permite fecha opcional de 
   await a.patch(`${debtsUrl}/${credit.id}`).send({ paymentDay: 15 }).expect(200);
   assert.equal((await a.get(debtsUrl).expect(200)).body.items.find((item) => item.id === credit.id).paymentDay, 15);
   await other.patch(`${debtsUrl}/${credit.id}`).send({ paymentDay: 20 }).expect(404);
+});
+
+test('una compra inválida revierte movimiento, deuda y configuración de entidad', async () => {
+  const { a, movement } = await setup();
+  await a.post(movementsUrl).send({ ...movement, installmentCount: 2 }).expect(400);
+  await a.post(movementsUrl).send({ ...movement, amount: 0.01, installmentCount: 2,
+    newPaymentSchedule: { cutoffDay: 15, paymentDay: 20 } }).expect(400);
+  await a.post(debtsUrl).send({ ...manual, amount: 0.01, installmentCount: 2, firstInstallmentDueOn: '2026-10-10' }).expect(400);
+  assert.equal((await a.get(movementsUrl).expect(200)).body.total, 0);
+  assert.deepEqual((await a.get(debtsUrl).expect(200)).body.items, []);
+  assert.deepEqual((await a.get(debtsUrl + '/schedules').expect(200)).body.schedules, []);
+});
+
+test('edición con abonos conserva monto y calendario si el cambio es incompatible', async () => {
+  const { a, movement } = await setup();
+  const planned = { ...movement, installmentCount: 3, firstInstallmentDueOn: '2026-10-10' };
+  const { body: { transaction } } = await a.post(movementsUrl).send(planned).expect(201);
+  assert.equal(transaction.installmentCount, 3);
+  assert.equal(transaction.firstInstallmentDueOn, '2026-10-10');
+  const url = debtsUrl + '/' + transaction.debtId;
+  await a.post(url + '/payments').send(payment).expect(201);
+  const before = (await a.get(url + '/installments').expect(200)).body;
+  await a.put(movementsUrl + '/' + transaction.id).send({ ...planned, amount: 150.99 }).expect(409);
+  assert.deepEqual((await a.get(url + '/installments').expect(200)).body, before);
+  assert.equal((await a.get(movementsUrl + '/' + transaction.id).expect(200)).body.transaction.amount, movement.amount);
+  await a.put(movementsUrl + '/' + transaction.id).send({ ...planned, description: 'Aclaración' }).expect(200);
+  assert.deepEqual((await a.get(url + '/installments').expect(200)).body, before);
+});
+
+test('el resumen cuenta una vez el vencimiento de una deuda histórica', () => {
+  const debt = { id: 1, original_amount_cents: 10000, paid_amount_cents: 0, occurred_on: '2026-10-03',
+    due_date: '2026-11-10', payment_day: 10, entity_name: 'Histórica', payment_method: 'credit', status: 'pending' };
+  const row = { debt_id: 1, installment_number: 1, due_on: '2026-11-10', amount_cents: 10000, paid_amount_cents: 0, status: 'pending' };
+  const current = listDebts([debt], { today: '2026-11-01' }, [], [row]).summary;
+  assert.equal(current.dueThisMonth, 100);
+  assert.equal(current.dueThisMonthByEntity[0].amount, 100);
+  assert.equal(listDebts([debt], { today: '2026-12-01' }, [], [row]).summary.overdueFromPreviousMonths, 100);
+});
+
+test('abono de tarjeta reconoce una entidad con acentos y conserva la asignación al revertir', async () => {
+  const { a, movement } = await setup();
+  const { getDb } = require('../server/db');
+  const { body: { transaction } } = await a.post(movementsUrl)
+    .send({ ...movement, paymentEntity: 'Águila', installmentCount: 2, firstInstallmentDueOn: '2026-10-20' }).expect(201);
+  for (const amount of [60, 5]) {
+    await a.post(debtsUrl + '/card-payments').send({ ...payment, entityName: 'águila', amount }).expect(201);
+  }
+  const url = debtsUrl + '/' + transaction.debtId + '/payments';
+  const { body: { payments } } = await a.get(url).expect(200);
+  assert.equal(payments.length, 2);
+  const first = payments.find((item) => item.amountCents === 6000);
+  await a.delete(url + '/' + first.id).expect(200);
+  const other = payments.find((item) => item.amountCents === 500);
+  const allocations = getDb().prepare(`SELECT i.installment_number, a.amount_cents FROM debt_payment_allocations a
+    JOIN debt_installments i ON i.id = a.installment_id WHERE a.payment_id = ?`).all(other.id);
+  assert.deepEqual(allocations.map((row) => [row.installment_number, row.amount_cents]), [[1, 500]]);
+});
+
+test('borrar el calendario de un medio conserva el otro medio de la entidad', async () => {
+  const { a } = await setup();
+  const url = debtsUrl + '/schedules';
+  await a.put(url).send({ entityName: 'Entidad', paymentMethod: 'credit', paymentDay: 10 }).expect(200);
+  await a.put(url).send({ entityName: 'Entidad', paymentMethod: 'credit_card', cutoffDay: 3, paymentDay: 15 }).expect(200);
+  await a.delete(url + '/Entidad').expect(400);
+  await a.delete(url + '/Entidad?paymentMethod=credit').expect(200);
+  const { body: { schedules } } = await a.get(url).expect(200);
+  assert.deepEqual(schedules.map((item) => item.paymentMethod), ['credit_card']);
+});
+
+test('la primera cuota automática de crédito cae después del día de compra cuando corresponde', async () => {
+  const { a, movement } = await setup();
+  const { body: { transaction } } = await a.post(movementsUrl).send({ ...movement, date: '2027-01-20',
+    paymentMethod: 'credit', debtPaymentDay: 10, installmentCount: 2 }).expect(201);
+  assert.equal(transaction.firstInstallmentDueOn, '2027-02-10');
 });

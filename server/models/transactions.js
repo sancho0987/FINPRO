@@ -6,7 +6,7 @@ const { debtConflict } = require('../services/debts');
 const SELECT = `
   SELECT t.*, c.name AS category_name, c.emoji AS category_emoji, c.color AS category_color, c.is_ant AS category_is_ant,
          m.name AS member_name, m.emoji AS member_emoji, m.color AS member_color, m.avatar_json AS member_avatar_json,
-         d.id AS debt_id
+         d.id AS debt_id, d.installment_count AS debt_installment_count, d.first_due_on
   FROM transactions t
   JOIN categories c ON c.id = t.category_id
   LEFT JOIN members m ON m.id = t.member_id
@@ -26,6 +26,8 @@ const toDto = (r, antLimitCents = 0) => ({
   paymentEntity: r.payment_entity,
   debtPaymentDay: r.debt_payment_day,
   debtId: r.debt_id,
+  installmentCount: r.debt_installment_count ?? 1,
+  firstInstallmentDueOn: r.first_due_on ?? null,
   category: { id: r.category_id, name: r.category_name, emoji: r.category_emoji, color: r.category_color },
   member: r.member_id
     ? {

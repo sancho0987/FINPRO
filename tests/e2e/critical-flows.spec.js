@@ -125,25 +125,24 @@ test('las fechas configuradas se completan en deuda manual y nuevo movimiento', 
 
   await page.getByRole('button', { name: 'Nueva deuda manual' }).click();
   const manual = page.getByRole('dialog', { name: 'Nueva deuda manual' });
-  await manual.getByLabel('Entidad').fill('Addi');
+  await manual.getByLabel('Entidad', { exact: true }).fill('Addi');
   await expect(manual.getByLabel('Día de pago de esta deuda')).toHaveValue('15');
   await expect(manual.getByText(/Primer pago: 15 de dic de 2026/)).toBeVisible();
-  await manual.getByLabel('Entidad').fill('Banco Falabella');
+  await manual.getByLabel('Entidad', { exact: true }).fill('Banco Falabella');
   await expect(manual.getByLabel('Día de pago de esta deuda')).toHaveValue('');
-  await manual.getByLabel('Entidad').fill('Addi');
+  await manual.getByLabel('Entidad', { exact: true }).fill('Addi');
   await manual.getByLabel('Descripción').fill('Deuda Addi con fecha automática');
   await manual.getByLabel('Número de cuotas').fill('3');
   await manual.getByLabel('Monto original').fill('300000');
   await manual.getByRole('button', { name: 'Guardar deuda' }).click();
+  await page.getByRole('button', { name: 'Abrir historial de Addi', exact: true }).click();
   const addiDebt = page.getByRole('article').filter({ hasText: 'Deuda Addi con fecha automática' });
   await expect(page.locator('.debt-kpis .kpi').filter({ hasText: 'Por pagar este mes' }).getByText(/100\.000/)).toBeVisible();
-  await expect(addiDebt.getByText('3 cuotas')).toBeVisible();
+  await expect(addiDebt.getByText('Cuota 1 de 3')).toBeVisible();
   await expect(addiDebt.getByText(/Próximo pago 15 de dic de 2026/)).toBeVisible();
-  await addiDebt.locator('summary', { hasText: 'Más acciones' }).click();
-  await addiDebt.getByRole('button', { name: 'Ver calendario' }).click();
-  const calendar = page.getByRole('dialog', { name: 'Calendario de cuotas' });
-  await expect(calendar.getByText(/Cuota 1.*15 de dic de 2026/)).toBeVisible();
-  await calendar.getByRole('button', { name: 'Cerrar' }).click();
+  await expect(addiDebt.getByRole('button', { name: 'Eliminar deuda' })).toBeVisible();
+  await expect(addiDebt.getByText('Más acciones')).toHaveCount(0);
+  await expect(addiDebt.getByRole('button', { name: 'Ver calendario' })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Configurar fechas' }).first().click();
   config = page.getByRole('dialog', { name: 'Configurar fechas' });
@@ -157,9 +156,101 @@ test('las fechas configuradas se completan en deuda manual y nuevo movimiento', 
   await page.getByRole('button', { name: 'Nuevo movimiento', exact: true }).first().click();
   const movement = page.getByRole('dialog', { name: 'Nuevo movimiento' });
   await movement.getByLabel('Medio de pago').selectOption('credit_card');
-  await movement.getByLabel('Entidad').fill('Addi');
+  await movement.getByLabel('Entidad', { exact: true }).fill('Addi');
   await movement.getByLabel('Fecha', { exact: true }).fill('2026-12-20');
   await expect(movement.getByText(/primer pago es el 5 de feb de 2027/)).toBeVisible();
+});
+
+test('guarda fechas directamente desde deuda manual y nuevo movimiento', async ({ page }, testInfo) => {
+  await register(page, testInfo);
+  await page.goto('/deudas');
+  await page.getByRole('button', { name: 'Nueva deuda manual' }).click();
+  let manual = page.getByRole('dialog', { name: 'Nueva deuda manual' });
+  await manual.getByLabel('Medio de pago').selectOption('credit_card');
+  await manual.getByLabel('Entidad', { exact: true }).fill('Nequi');
+  await expect(manual.getByLabel('Día de corte')).toBeVisible();
+  await manual.getByLabel('Día de corte').fill('20');
+  await manual.getByLabel('Día de pago').fill('10');
+  await manual.getByLabel('Descripción').fill('Compra Nequi');
+  await manual.getByLabel('Monto original').fill('120000');
+  await manual.getByRole('button', { name: 'Guardar deuda' }).click();
+
+  await page.getByRole('button', { name: 'Nueva deuda manual' }).click();
+  manual = page.getByRole('dialog', { name: 'Nueva deuda manual' });
+  await manual.getByLabel('Medio de pago').selectOption('credit_card');
+  await manual.getByLabel('Entidad', { exact: true }).fill('Nequi');
+  await expect(manual.getByText('Corte día 20 · Pago día 10')).toBeVisible();
+  await manual.getByRole('button', { name: 'Cancelar' }).click();
+
+  await page.goto('/gastos');
+  await page.getByRole('button', { name: 'Nuevo movimiento', exact: true }).first().click();
+  let movement = page.getByRole('dialog', { name: 'Nuevo movimiento' });
+  await movement.getByLabel('Medio de pago').selectOption('credit');
+  await movement.getByLabel('Entidad', { exact: true }).fill('Addi');
+  await movement.getByLabel('Día de pago (opcional)').fill('18');
+  await movement.getByLabel('Monto', { exact: true }).fill('90000');
+  await movement.getByLabel('Descripción').fill('Compra Addi');
+  await movement.getByRole('button', { name: 'Guardar', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Nuevo movimiento', exact: true }).first().click();
+  movement = page.getByRole('dialog', { name: 'Nuevo movimiento' });
+  await movement.getByLabel('Medio de pago').selectOption('credit');
+  await movement.getByLabel('Entidad', { exact: true }).fill('Addi');
+  await expect(movement.getByLabel('Día de pago (opcional)')).toHaveValue('18');
+});
+
+test('Deudas muestra un historial separado por entidad', async ({ page }, testInfo) => {
+  await register(page, testInfo);
+  await page.goto('/deudas');
+  for (const [entity, description] of [['Addi', 'Compra Addi por entidad'], ['Bancolombia', 'Compra Bancolombia por entidad']]) {
+    await page.getByRole('button', { name: 'Nueva deuda manual' }).click();
+    const manual = page.getByRole('dialog', { name: 'Nueva deuda manual' });
+    await manual.getByLabel('Entidad', { exact: true }).fill(entity);
+    await manual.getByLabel('Descripción').fill(description);
+    await manual.getByLabel('Monto original').fill('80000');
+    await manual.getByRole('button', { name: 'Guardar deuda' }).click();
+  }
+  await page.getByRole('button', { name: 'Nueva deuda manual' }).click();
+  const cardDebt = page.getByRole('dialog', { name: 'Nueva deuda manual' });
+  await cardDebt.getByLabel('Medio de pago').selectOption('credit_card');
+  await cardDebt.getByLabel('Entidad', { exact: true }).fill('Addi');
+  await cardDebt.getByLabel('Día de corte').fill('20');
+  await cardDebt.getByLabel('Día de pago').fill('10');
+  await cardDebt.getByLabel('Descripción').fill('Tarjeta Addi por entidad');
+  await cardDebt.getByLabel('Monto original').fill('60000');
+  await cardDebt.getByRole('button', { name: 'Guardar deuda' }).click();
+  await page.getByRole('button', { name: 'Nueva deuda manual' }).click();
+  const secondCardDebt = page.getByRole('dialog', { name: 'Nueva deuda manual' });
+  await secondCardDebt.getByLabel('Medio de pago').selectOption('credit_card');
+  await secondCardDebt.getByLabel('Entidad', { exact: true }).fill('Addi');
+  await secondCardDebt.getByLabel('Descripción').fill('Otra compra Addi por entidad');
+  await secondCardDebt.getByLabel('Monto original').fill('40000');
+  await secondCardDebt.getByRole('button', { name: 'Guardar deuda' }).click();
+  const cardUpcomingRows = page.locator('.debt-upcoming-row').filter({ hasText: 'Tarjeta de crédito' });
+  await expect(cardUpcomingRows).toHaveCount(1);
+  await expect(cardUpcomingRows).toContainText('2 compras');
+  await expect(page.getByRole('article').filter({ hasText: 'Compra Addi por entidad' })).toHaveCount(0);
+  const addiEntityCard = page.getByRole('article').filter({ hasText: 'Addi' });
+  const configureAddi = addiEntityCard.getByRole('button', { name: 'Configurar fechas de Addi' });
+  await configureAddi.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog', { name: 'Configurar fechas' })).toBeVisible();
+  await page.getByRole('dialog', { name: 'Configurar fechas' }).getByRole('button', { name: 'Cerrar' }).click();
+  await expect(page.getByRole('heading', { name: 'Deudas' })).toBeVisible();
+  const openAddiHistory = page.getByRole('button', { name: 'Abrir historial de Addi', exact: true });
+  await openAddiHistory.focus();
+  await page.keyboard.press('Enter');
+  const creditHistory = page.locator('section[aria-label="Crédito de Addi"]');
+  const cardHistory = page.locator('section[aria-label="Tarjeta de crédito de Addi"]');
+  await expect(creditHistory).toContainText('Por pagar este mes');
+  await expect(creditHistory.getByRole('article').filter({ hasText: 'Compra Addi por entidad' })).toBeVisible();
+  await expect(cardHistory).toContainText('Saldo total pendiente');
+  await expect(cardHistory.getByRole('article').filter({ hasText: 'Tarjeta Addi por entidad' })).toBeVisible();
+  await expect(page.getByRole('article').filter({ hasText: 'Compra Bancolombia por entidad' })).toHaveCount(0);
+  await page.getByRole('button', { name: '← Volver a Deudas' }).click();
+  await page.getByRole('button', { name: 'Abrir historial de Bancolombia', exact: true }).click();
+  await expect(page.getByRole('article').filter({ hasText: 'Compra Bancolombia por entidad' })).toBeVisible();
+  await expect(page.getByRole('article').filter({ hasText: 'Compra Addi por entidad' })).toHaveCount(0);
 });
 
 test('una compra a crédito se puede abonar, saldar y revertir desde Deudas', async ({ page }, testInfo) => {
@@ -187,42 +278,27 @@ test('una compra a crédito se puede abonar, saldar y revertir desde Deudas', as
   await expect(page.getByText('Tarjeta de crédito · Mi tarjeta')).toBeVisible();
 
   await page.getByRole('link', { name: 'Deudas', exact: true }).click();
+  await page.getByRole('button', { name: 'Abrir historial de Mi tarjeta', exact: true }).click();
   const debt = page.getByRole('article').filter({ hasText: 'Compra E2E a crédito' });
   await expect(debt.getByText('Pendiente', { exact: true })).toBeVisible();
-  await debt.getByRole('button', { name: 'Registrar abono' }).click();
-  const partial = page.getByRole('dialog', { name: 'Registrar abono' });
-  await partial.getByLabel('Monto del abono').fill('30');
-  await partial.getByRole('button', { name: 'Completar saldo' }).click();
-  await expect(partial.getByLabel('Monto del abono')).toHaveValue('100.05');
+  await page.getByRole('button', { name: 'Registrar abono a tarjeta' }).click();
+  const partial = page.getByRole('dialog', { name: 'Abonar a tarjeta · Mi tarjeta' });
   await partial.getByLabel('Monto del abono').fill('30');
   await partial.getByLabel('Nota (opcional)').fill('Primer abono E2E');
   await partial.getByRole('button', { name: 'Registrar abono' }).click();
   await expect(debt.getByText('Parcial', { exact: true })).toBeVisible();
-  await debt.locator('summary', { hasText: 'Más acciones' }).click();
-  await debt.getByRole('button', { name: 'Pagar total' }).click();
-  await page.getByRole('dialog', { name: 'Pagar total' }).getByRole('button', { name: 'Confirmar pago' }).click();
+  await page.getByRole('button', { name: 'Pagar total de tarjeta' }).click();
+  await page.getByRole('dialog', { name: 'Pagar total · Mi tarjeta' }).getByRole('button', { name: 'Pagar total de tarjeta' }).click();
   await expect(debt.getByText('Pagada', { exact: true })).toBeVisible();
-
-  await debt.locator('summary', { hasText: 'Más acciones' }).click();
-  await debt.getByRole('button', { name: 'Ver abonos' }).click();
-  const history = page.getByRole('dialog', { name: 'Historial de abonos' });
-  await history.getByRole('listitem').filter({ hasText: 'Primer abono E2E' }).getByRole('button', { name: /Eliminar abono/ }).click();
-  await history.getByRole('button', { name: 'Eliminar abono', exact: true }).click();
-  await expect(history.getByText('Primer abono E2E')).toHaveCount(0);
-  await history.getByRole('button', { name: 'Cerrar' }).click();
-  await expect(debt.getByText('Parcial', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: 'Nueva deuda manual' }).click();
   const manual = page.getByRole('dialog', { name: 'Nueva deuda manual' });
   await manual.getByLabel('Descripción').fill('Deuda anterior E2E');
-  await manual.getByLabel('Entidad').fill('Mi cooperativa');
+  await manual.getByLabel('Entidad', { exact: true }).fill('Mi cooperativa');
   await manual.getByLabel('Monto original').fill('250');
   await manual.getByRole('button', { name: 'Guardar deuda' }).click();
-  await expect(page.getByRole('heading', { name: 'Deuda anterior E2E' })).toBeVisible();
-  await page.getByRole('button', { name: /Mi tarjeta/ }).click();
   await expect(debt).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Deuda anterior E2E' })).toHaveCount(0);
-  await debt.locator('summary', { hasText: 'Más acciones' }).click();
   await debt.getByRole('button', { name: 'Eliminar deuda' }).click();
   const remove = page.getByRole('dialog', { name: 'Eliminar deuda' });
   await expect(remove.getByText(/movimiento original asociado/)).toBeVisible();
@@ -329,4 +405,16 @@ test('las secciones conservan la navegación y caben en cada pantalla', async ({
   await page.reload();
   await expect(page.locator('html')).toHaveAttribute('data-theme', theme === 'light' ? 'dark' : 'light');
   expect(pageErrors).toEqual([]); 
+});
+
+test('la pantalla protegida permite reintentar un fallo temporal de sesión', async ({ page }, testInfo) => {
+  await register(page, testInfo);
+  await page.route('**/api/bootstrap', async (route) => {
+    await route.fulfill({ status: 503, json: { error: { code: 'SESSION_PROVIDER_UNAVAILABLE', message: 'Servicio de sesión temporalmente no disponible.' } } });
+  }, { times: 1 });
+  await page.goto('/dashboard');
+  await expect(page.getByRole('alert')).toHaveText('Servicio de sesión temporalmente no disponible.');
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await page.getByRole('button', { name: 'Reintentar' }).click();
+  await expect(page.locator('#view h1')).toHaveText('Resumen');
 });

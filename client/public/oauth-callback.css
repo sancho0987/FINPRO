@@ -50,6 +50,15 @@ body {
   line-height: 1.5;
 }
 
+.oauth-callback .oauth-callback__brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: inherit;
+  font-size: 20px;
+}
+
 .oauth-callback a {
   display: inline-block;
   margin-top: 20px;

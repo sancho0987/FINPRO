@@ -2,7 +2,7 @@
 
 Aplicación web para gestionar las finanzas personales y familiares: presupuesto por categoría, movimientos (gastos e ingresos), miembros de la familia, gastos hormiga, reportes y panel de administración.
 
-**Stack:** Node.js + Express · PostgreSQL en Supabase para despliegues con `SUPABASE_URL` y `SUPABASE_ANON_KEY`; SQLite local continúa disponible cuando no se configuran · Frontend en HTML/CSS/JavaScript (módulos ES, sin framework) · Chart.js. Se conservó la tecnología del prototipo original (JS vanilla + Chart.js); el prototipo original se guarda en `legacy/FINPRO.original.html`.
+**Stack:** Node.js + Express · PostgreSQL en Supabase para despliegues con `SUPABASE_URL` y `SUPABASE_ANON_KEY`; SQLite local continúa disponible cuando no se configuran · Frontend en React, TypeScript, Vite y Chart.js. El prototipo original se conserva en `legacy/FINPRO.original.html`.
 
 ## 1. Requisitos
 
@@ -13,7 +13,8 @@ Aplicación web para gestionar las finanzas personales y familiares: presupuesto
 
 ```bash
 cd FINPRO
-npm install
+npm ci
+npm --prefix client ci
 cp .env.example .env        # en Windows: copy .env.example .env
 ```
 
@@ -164,6 +165,10 @@ En una base aislada de ensayo con las migraciones aplicadas, ejecuta [shared_hou
 
 El [ejecutor local](supabase/verification/run_shared_households_local.cjs) usa PostgreSQL en memoria mediante PGlite y compara datos ficticios antes y después de actualizar. Con PGlite 0.6.1 instalado bajo `node_modules/.finpro-pg-check`, ejecuta `node supabase/verification/run_shared_households_local.cjs node_modules/.finpro-pg-check`. Ese proceso no lee las variables de conexión de FINPRO.
 
+Para verificar escrituras atómicas, pagos concurrentes, RLS y gastos recurrentes en PostgreSQL, ejecuta
+`node supabase/verification/run_phase4_local.cjs "C:/tools/postgresql-17.12/bin"`.
+El ejecutor crea y detiene un clúster temporal en loopback con datos sintéticos. Para probar también las rutas HTTP sobre PostgREST, añade la ruta a `postgrest.exe` como segundo argumento.
+
 Para ejecutar la prueba de navegador en Windows, el [lanzador local](supabase/verification/start_households_browser_local.ps1) acepta los binarios de PostgreSQL 17.12, GoTrue, PostgREST y Chrome o Edge. Crea un clúster vacío, levanta los servicios en loopback, instala las migraciones en ese clúster y abre dos sesiones separadas de navegador. Usa confirmación automática del correo como parte de la prueba. Los procesos se detienen al finalizar.
 
 Compila el cliente con `npm run build` antes de ejecutar el lanzador. La prueba abre la interfaz React antes y después de aplicar las dos migraciones.
@@ -217,6 +222,6 @@ legacy/  prototipo original (FINPRO.original.html)
 
 ## 11. Despliegue (notas)
 
-Render: conecta el repositorio usando el blueprint `render.yaml` (build `npm ci && npm run build`, start `npm start`, comprobación `/api/health`, despliegue automático desactivado). Configura `NODE_ENV=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_LOGIN_ENABLED=true` y `TRUST_PROXY=1`; usa la clave publicable o anon, nunca `service_role` ni `secret`. `APP_URL` usa `RENDER_EXTERNAL_URL` automáticamente y solo hace falta definirla si se usa un dominio propio. El servidor falla al arrancar en producción si faltan las variables Supabase, evitando SQLite efímero. En Supabase Auth, permite el dominio HTTPS de Render y las rutas `/app`, `/reset`, `/oauth-callback.html` y `/auth-callback.html`; revisa confirmación de correo y SMTP antes de habilitar el servicio. SQLite no es persistente entre despliegues de Render y no debe usarse como base de producción.
+Render: conecta el repositorio usando el blueprint `render.yaml` (build `npm ci --include=dev && npm --prefix client ci --include=dev && npm run build`, start `npm start`, comprobación `/api/health`, despliegue automático desactivado). Configura `NODE_ENV=production`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `GOOGLE_LOGIN_ENABLED=true` y `TRUST_PROXY=1`; usa la clave publicable o anon, nunca `service_role` ni `secret`. `APP_URL` usa `RENDER_EXTERNAL_URL` automáticamente y solo hace falta definirla si se usa un dominio propio. El servidor falla al arrancar en producción si faltan las variables Supabase, evitando SQLite efímero. En Supabase Auth, permite el dominio HTTPS de Render y las rutas `/app`, `/reset`, `/oauth-callback.html` y `/auth-callback.html`; revisa confirmación de correo y SMTP antes de habilitar el servicio. SQLite no es persistente entre despliegues de Render y no debe usarse como base de producción.
 
 Variables opcionales de la aplicación: `SESSION_TTL_DAYS`, `COOKIE_SECURE`, `TRUST_PROXY`, `ALLOW_REGISTRATION` y `PORT`. `DATABASE_PATH` y las variables SMTP de la aplicación se usan para el modo SQLite; en producción Supabase Auth administra confirmación y recuperación de correo.

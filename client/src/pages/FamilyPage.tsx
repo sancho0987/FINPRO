@@ -7,17 +7,17 @@ import { Dialog } from '../components/Dialog';
 import { Icon } from '../components/Icon';
 import { FamilyActivity } from '../components/FamilyActivity';
 import { HouseholdBudgetPanel } from '../components/HouseholdBudgetPanel';
-import { HouseholdSettlementPanel } from '../components/HouseholdSettlementPanel';
-import { RecurringExpensesPanel } from '../components/RecurringExpensesPanel';
 import { useAuth } from '../contexts/AuthContext';
 import { useApi } from '../hooks/useApi';
 import { assignmentTotals } from '../legacy/pages/family-data.mjs';
 import { money, periodQuery, periodRange } from '../lib';
 import { accent } from '../finance';
-import type { FamilyMovement, Household, HouseholdSettlement, Member, MonthlyTotal, RecurringExpense, Summary } from '../types';
+import type { FamilyMovement, Household, Member, MonthlyTotal, Summary } from '../types';
 import { Error as ErrorView, Loading } from './DashboardPage';
 
 const roles = { owner: 'Titular', admin: 'Administrador', member: 'Integrante' };
+const invitationCodePattern = '[A-HJ-NP-Za-hj-np-z2-9]{8,10}';
+const invitationCodeRegex = new RegExp(`^${invitationCodePattern}$`);
 const pickAvatar = (...candidates: unknown[]) => candidates.find((value) => value
   && (typeof value !== 'object' || Object.keys(value).length > 0));
 
@@ -35,13 +35,10 @@ function SharedFamily() {
   const navigate = useNavigate();
   const overview = useApi((signal) => api.get<Household>('/api/household', undefined, { signal }), [householdId, revision]);
   const activity = useApi((signal) => householdId
-    ? api.get<{ movements: FamilyMovement[]; period?: MonthlyTotal; settlement?: HouseholdSettlement }>('/api/reports/family', { ...periodQuery(period!), householdId }, { signal })
-    : Promise.resolve({ movements: [] as FamilyMovement[], period: undefined, settlement: undefined }), [householdId, period?.year, period?.month, revision]);
+    ? api.get<{ movements: FamilyMovement[]; period?: MonthlyTotal }>('/api/reports/family', { ...periodQuery(period!), householdId }, { signal })
+    : Promise.resolve({ movements: [] as FamilyMovement[], period: undefined }), [householdId, period?.year, period?.month, revision]);
   const budget = useApi((signal) => householdId
     ? api.get<Summary>('/api/reports/summary', { ...periodQuery(period!), visibility: 'shared', householdId }, { signal })
-    : Promise.resolve(null), [householdId, period?.year, period?.month, revision]);
-  const recurring = useApi((signal) => householdId
-    ? api.get<{ period: MonthlyTotal; recurring: RecurringExpense[] }>('/api/household/recurring', periodQuery(period!), { signal })
     : Promise.resolve(null), [householdId, period?.year, period?.month, revision]);
   const [editor, setEditor] = useState<Member | 'new' | null>(null);
   const [linking, setLinking] = useState<Member | null>(null);
@@ -77,14 +74,14 @@ function SharedFamily() {
   const accounts = new Map(home.members.map((account) => [account.id, account]));
   const profiles = new Map(members.filter((entry) => entry.accountId).map((entry) => [entry.accountId, entry]));
   const people = [...home.members.map((account) => ({ account, profile: profiles.get(account.id) })),
-    ...members.filter((profile) => !profile.accountId || !accounts.has(profile.accountId)).map((profile) => ({ account: undefined, profile }))];
+    ...members.filter((profile) => !profile.accountId).map((profile) => ({ account: undefined, profile }))];
   const linkCandidates = home.members.filter((account) => account.active && profiles.get(account.id)?.accountGenerated);
   const movements = activity.data?.movements ?? [];
   const codeAvailable = Boolean(home.activeInvite && Date.parse(home.activeInvite.expiresAt) > Date.now());
   const code = codeAvailable ? home.activeInvite?.code ?? '' : '';
   const inviteCode = new URLSearchParams(location.search).get('invite')?.trim().toUpperCase() ?? '';
   const inviteLink = code ? `${window.location.origin}/familia?invite=${code}` : '';
-  const invitePrompt = /^[A-HJ-NP-Z2-9]{8,10}$/.test(inviteCode) && home.canRequest && home.requestStatus !== 'pending';
+  const invitePrompt = invitationCodeRegex.test(inviteCode) && home.canRequest && home.requestStatus !== 'pending';
   const assignments = assignmentTotals(movements);
   const totalSpent = [...assignments.values()].reduce((sum, assignment) => sum + assignment.spent, 0);
   const stats = (spent: number, count: number) => {
@@ -94,7 +91,8 @@ function SharedFamily() {
   const unassigned = assignments.get('unassigned');
   const refreshFinancialFamily = async () => {
     await refresh();
-    await Promise.all([activity.reload(), budget.reload(), recurring.reload()]);
+    activity.reload();
+    budget.reload();
   };
   const saveProfile = (data: FormData) => run(() => editor === 'new'
     ? api.post('/api/members', Object.fromEntries(data))
@@ -120,16 +118,24 @@ function SharedFamily() {
     ? <div className="household-row"><p>Solicitud enviada. Un administrador debe revisarla.</p><button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void run(() => api.del('/api/household/requests'))}>Cancelar solicitud</button></div>
     : home.canRequest && <form className="household-form" onSubmit={(event) => submitHome(event, true)}>
       <label htmlFor="invite-code">Código de invitación</label>
-      <div className="actions"><input className="input mono" id="invite-code" name="code" pattern="[A-Fa-f0-9]{32}" minLength={32} maxLength={32} autoComplete="off" spellCheck={false} required />
+      <div className="actions"><input className="input mono" id="invite-code" name="code" pattern={invitationCodePattern} autoComplete="off" spellCheck={false} required />
         <button className="btn btn-ghost" disabled={busy}>Solicitar acceso</button></div>
       {home.requestStatus === 'rejected' && <p className="sub">La solicitud anterior fue rechazada.</p>}
       {home.id && <p className="sub">Si aprueban tu solicitud, tu hogar actual quedará guardado. Podrás recuperarlo después de salir del nuevo hogar.</p>}
     </form>;
 
+  const archivedHomes = home.archivedHomes ?? [];
   if (!home.id) return <section className="panel household-panel">
-    <div className="household-head"><div><h2>Tu hogar</h2><p className="sub">{home.inactive ? 'Tu membresía está desactivada.' : home.archived ? 'Recupera tu hogar anterior antes de solicitar acceso a otro.' : 'Crea un hogar o solicita unirte con un código.'}</p></div></div>
+    <div className="household-head"><div><h2>Tu hogar</h2><p className="sub">{home.inactive ? 'Tu membresía está desactivada.' : home.archived ? 'Puedes recuperar un hogar guardado o solicitar acceso a otro.' : 'Crea un hogar o solicita unirte con un código.'}</p></div></div>
     {error && <p className="form-error" role="alert">{error}</p>}
-    {!home.inactive && home.archived && <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(() => api.post('/api/household/restore'))}>Recuperar mi hogar anterior</button>}
+    {!home.inactive && home.archived && (archivedHomes.length > 1
+      ? <ul className="household-list">{archivedHomes.map((archived) => {
+        const created = new Date(archived.createdAt).toLocaleString('es-CO');
+        return <li key={archived.id}><div><b>{archived.name}</b><br /><time className="sub" dateTime={archived.createdAt}>Creado el {created}</time></div>
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} aria-label={`Recuperar ${archived.name}, creado el ${created}`}
+            onClick={() => void run(() => api.post('/api/household/restore', { householdId: archived.id }))}>Recuperar</button></li>;
+      })}</ul>
+      : <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void run(() => api.post('/api/household/restore'))}>Recuperar mi hogar anterior</button>)}
     {!home.archived && !home.inactive && <form className="household-form" onSubmit={(event) => submitHome(event, false)}>
       <label htmlFor="household-name">Nombre del hogar</label><div className="actions"><input id="household-name" className="input" name="name" maxLength={100} required /><button className="btn btn-primary" disabled={busy}>Crear hogar</button></div>
     </form>}
@@ -169,7 +175,7 @@ function SharedFamily() {
             </div>}
             {canEditAvatar && profile ? <button type="button" className="m-ava member-avatar-trigger" aria-label={`Personalizar avatar de ${name}`} onClick={() => setAvatar(profile)}>{portrait}</button>
               : <div className="m-ava">{portrait}</div>}
-            <h3>{name}</h3><span className="role">{account ? roles[account.role] + (account.active ? '' : ' · Inactivo') : profile?.accountId ? 'Cuenta anterior' : profile?.role}</span>
+            <h3>{name}</h3><span className="role">{account ? roles[account.role] + (account.active ? '' : ' · Inactivo') : profile?.role}</span>
             {account && profile && profile.name !== name && <span className="sub">Perfil de asignación: {profile.name}</span>}
             {manager && profile && <><button type="button" className="member-edit-link" aria-label={`Editar datos de ${name}`} onClick={() => { setError(''); setEditor(profile); }}>Editar datos</button>
               {!profile.accountId && linkCandidates.length > 0 && <button type="button" className="member-edit-link" aria-label={`Vincular cuenta a ${name}`} onClick={() => { setError(''); setLinking(profile); }}>Vincular cuenta</button>}</>}
@@ -214,10 +220,6 @@ function SharedFamily() {
     {budget.data && settings && <HouseholdBudgetPanel summary={budget.data} settings={settings} canEdit={home.role === 'owner' || home.role === 'admin'}
       onSaved={refreshFinancialFamily} />}
     {budget.error && <ErrorView message={budget.error} />}
-    {activity.data?.settlement && <HouseholdSettlementPanel settlement={activity.data.settlement} currency={currency} canEdit={manager} onSaved={refreshFinancialFamily} />}
-    {recurring.data && <RecurringExpensesPanel recurring={recurring.data.recurring} categories={categories} members={members} currency={currency}
-      period={recurring.data.period} canEdit={manager} onChanged={refreshFinancialFamily} />}
-    {recurring.error && <ErrorView message={recurring.error} />}
     {activity.error ? <ErrorView message={activity.error} /> : activity.data
       ? <FamilyActivity movements={movements} range={activity.data.period ?? periodRange(period!, { cutoffDay })} categories={categories} currency={currency}
         refresh={refreshFinancialFamily} /> : <Loading />}

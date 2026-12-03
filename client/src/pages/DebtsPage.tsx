@@ -10,7 +10,8 @@ import type { Debt, DebtList, DebtPayment, DebtStatus, PaymentSchedule } from '.
 import { Error as ErrorView, Loading } from './DashboardPage';
 
 type Action = { mode: 'create' } | { mode: 'payment' | 'full' | 'history' | 'calendar' | 'remove'; debt: Debt }
-  | { mode: 'schedule'; entityName?: string; paymentMethod?: PaymentSchedule['paymentMethod'] } | { mode: 'due'; debt: Debt };
+  | { mode: 'schedule'; entityName?: string; paymentMethod?: PaymentSchedule['paymentMethod'] } | { mode: 'due'; debt: Debt }
+  | { mode: 'cardPayment'; entityName: string; remainingAmountCents: number; full?: boolean };
 const statuses: Record<DebtStatus, { name: string; tone: string }> = {
   pending: { name: 'Pendiente', tone: 'info' },
   partial: { name: 'Parcial', tone: 'warn' },
@@ -61,46 +62,87 @@ export function DebtsPage() {
     [status, entity, paymentMethod, sort, query, revision]);
   const summary = request.data?.summary;
   const byEntity = summary?.byEntity ?? [];
-  const upcoming = useMemo(() => (request.data?.items ?? []).filter((debt) => debt.dueDate && debt.status !== 'paid')
-    .sort((left, right) => String(left.dueDate).localeCompare(String(right.dueDate))).slice(0, 4), [request.data?.items]);
+  const selectedEntity = byEntity.find((item) => item.entityName.trim().toLocaleLowerCase('es') === entity.trim().toLocaleLowerCase('es'));
+  const selectedDueThisMonth = summary?.dueThisMonthByEntity?.filter((item) => item.entityName.trim().toLocaleLowerCase('es') === entity.trim().toLocaleLowerCase('es'))
+    .reduce((total, item) => total + item.amount, 0) ?? 0;
+  const selectedMethodSections = debtMethods.map((method) => ({
+    paymentMethod: method,
+    totals: summary?.byEntityMethod?.find((item) => item.paymentMethod === method
+      && item.entityName.trim().toLocaleLowerCase('es') === entity.trim().toLocaleLowerCase('es')),
+    debts: (request.data?.items ?? []).filter((debt) => debt.paymentMethod === method),
+  })).filter((section) => section.totals && section.totals.totalOriginal > 0 && (!paymentMethod || paymentMethod === section.paymentMethod));
+  const upcoming = useMemo(() => {
+    const grouped = new Map<string, { entityName: string; paymentMethod: Debt['paymentMethod']; dueDate: string; amountCents: number; paymentCount: number; debt: Debt; overdue: boolean }>();
+    for (const debt of request.data?.items ?? []) {
+      if (!debt.dueDate || debt.status === 'paid') continue;
+      const key = `${debt.entityName.trim().toLocaleLowerCase('es')}:${debt.paymentMethod}:${debt.dueDate}`;
+      const current = grouped.get(key);
+      const amountCents = debt.nextPaymentAmountCents ?? debt.remainingAmountCents;
+      if (current) {
+        current.amountCents += amountCents;
+        current.paymentCount++;
+        current.overdue ||= debt.dueStatus === 'overdue';
+      } else grouped.set(key, { entityName: debt.entityName, paymentMethod: debt.paymentMethod, dueDate: debt.dueDate,
+        amountCents, paymentCount: 1, debt, overdue: debt.dueStatus === 'overdue' });
+    }
+    return [...grouped.values()].sort((left, right) => left.dueDate.localeCompare(right.dueDate)).slice(0, 4);
+  }, [request.data?.items]);
+  const openEntity = (name: string) => {
+    setStatus(''); setPaymentMethod(''); setSort(''); setSearch(''); setQuery(''); setEntity(name);
+  };
+  const returnToDebts = () => {
+    setEntity(''); setStatus(''); setPaymentMethod(''); setSort(''); setSearch(''); setQuery('');
+  };
 
   return <>
     <div className="page-head">
-      <div><h1>Deudas</h1><p>Solo tú · {currency}</p></div>
-      <div className="actions"><button type="button" className="btn btn-ghost" onClick={() => setAction({ mode: 'schedule' })}>Configurar fechas</button>
+      {entity ? <div><button type="button" className="btn btn-ghost btn-sm debt-back" onClick={returnToDebts}>← Volver a Deudas</button><h1>{selectedEntity?.entityName ?? entity}</h1><p>Historial de la entidad · {currency}</p></div>
+        : <div><h1>Deudas</h1><p>Solo tú · {currency}</p></div>}
+      <div className="actions"><button type="button" className="btn btn-ghost" onClick={() => setAction(entity ? { mode: 'schedule', entityName: selectedEntity?.entityName ?? entity } : { mode: 'schedule' })}>Configurar fechas</button>
         <button type="button" className="btn btn-primary" onClick={() => setAction({ mode: 'create' })}><Icon name="plus" />Nueva deuda manual</button></div>
     </div>
     {message && <p className="form-ok" role="status">{message}</p>}
     {request.error ? <ErrorView message={request.error} onRetry={request.reload} /> : !summary ? <Loading /> : <>
-      <dl className="kpis debt-kpis">
-        <div className="kpi"><dt>Por pagar este mes</dt><dd>{money(summary.dueThisMonth ?? 0, currency)}</dd></div>
-        <div className="kpi"><dt>Vencido de meses anteriores</dt><dd>{money(summary.overdueFromPreviousMonths ?? 0, currency)}</dd></div>
-        <div className="kpi"><dt>Saldo total pendiente</dt><dd>{money(summary.totalRemaining, currency)}</dd></div>
-      </dl>
-      {!!summary.dueThisMonthByEntity?.length && <p className="sub debt-monthly-breakdown">Este mes: {summary.dueThisMonthByEntity.map((item) => `${item.entityName} · ${paymentLabels[item.paymentMethod]} ${money(item.amount, currency)}`).join(' · ')}</p>}
-      {upcoming.length > 0 && <section className="panel debt-upcoming"><div className="panel-head"><div><h2>Próximos vencimientos</h2><p className="sub">Lo que debes revisar primero</p></div></div>
-        <div className="debt-upcoming-list">{upcoming.map((debt) => <button type="button" key={debt.id} className="btn btn-ghost" onClick={() => setAction({ mode: 'history', debt })}>
-          <span><b>{debt.entityName}</b><small>{dateLabel(debt.dueDate!)}</small></span><strong>{money(debt.remainingAmountCents / 100, currency)}</strong>
-        </button>)}</div></section>}
-      {byEntity.length > 0 && <section className="panel">
-        <div className="panel-head"><h2>Por entidad</h2></div>
-        <div className="debt-entities">{byEntity.map((item) => <article key={item.entityName} className={`debt-entity-card ${entity === item.entityName ? 'is-selected' : ''}`}>
-          <button className="debt-entity-head" type="button" aria-pressed={entity === item.entityName}
-            onClick={() => setEntity(entity === item.entityName ? '' : item.entityName)}>
-            <span><b>{item.entityName}</b>{entity === item.entityName && <small>Filtro activo</small>}</span><span><small>Saldo pendiente</small><strong>{money(item.totalRemaining, currency)}</strong></span>
-          </button>
-          <div className="debt-entity-methods">{item.schedules?.map((schedule) => <div className="debt-entity-method" key={schedule.paymentMethod}>
-            <b>{paymentLabels[schedule.paymentMethod]}</b>
-            {schedule.paymentMethod === 'credit_card' ? <p>Corte: día {schedule.cutoffDay} · Pago: día {schedule.paymentDay}</p> : <p>Pago: día {schedule.paymentDay}</p>}
-            {schedule.paymentMethod === 'credit_card' && <p><span>Saldo del corte actual</span><strong>{money(item.cutoffRemaining ?? 0, currency)}</strong></p>}
-            {summary.dueThisMonthByEntity?.filter((due) => due.entityName === item.entityName && due.paymentMethod === schedule.paymentMethod).map((due) => <p key="month"><span>Por pagar este mes</span><strong>{money(due.amount, currency)}</strong></p>)}
-          </div>)}</div>
-          <button className="btn btn-ghost btn-sm debt-entity-config" type="button" onClick={() => setAction({ mode: 'schedule', entityName: item.entityName })}>Configurar fechas</button>
-        </article>)}</div>
-      </section>}
-      <section aria-label="Listado de deudas">
-        <div className="toolbar debt-filters">
-          <label className="debt-filter-search">Buscar<input className="input" type="search" placeholder="Descripción o entidad" aria-label="Buscar deudas"
+      {!entity ? <>
+        <dl className="kpis debt-kpis">
+          <div className="kpi"><dt>Por pagar este mes</dt><dd>{money(summary.dueThisMonth ?? 0, currency)}</dd></div>
+          <div className="kpi"><dt>Vencido de meses anteriores</dt><dd>{money(summary.overdueFromPreviousMonths ?? 0, currency)}</dd></div>
+          <div className="kpi"><dt>Saldo total pendiente</dt><dd>{money(summary.totalRemaining, currency)}</dd></div>
+        </dl>
+        {!!summary.dueThisMonthByEntity?.length && <p className="sub debt-monthly-breakdown">Este mes: {summary.dueThisMonthByEntity.map((item) => `${item.entityName} · ${paymentLabels[item.paymentMethod]} ${money(item.amount, currency)}`).join(' · ')}</p>}
+        {upcoming.length > 0 && <section className="panel debt-upcoming"><div className="panel-head"><h2>Próximos pagos</h2></div>
+          <div className="debt-upcoming-list">{upcoming.map((payment) => <button type="button" key={`${payment.entityName}:${payment.paymentMethod}:${payment.dueDate}`} className={`debt-upcoming-row ${payment.overdue ? 'is-overdue' : ''}`}
+            aria-label={`Abrir historial de ${payment.entityName}, ${paymentLabels[payment.paymentMethod]}, ${payment.paymentCount} ${payment.paymentCount === 1 ? 'compra' : 'compras'}, próximo pago ${dateLabel(payment.dueDate)}`} onClick={() => openEntity(payment.entityName)}>
+            <span className="debt-upcoming-date"><small>Próximo pago</small><time dateTime={payment.dueDate}>{dateLabel(payment.dueDate)}</time></span><span className="debt-upcoming-entity"><b>{payment.entityName}</b><small>{paymentLabels[payment.paymentMethod]} · {payment.paymentCount} {payment.paymentCount === 1 ? 'compra' : 'compras'}</small></span><strong>{money(payment.amountCents / 100, currency)}</strong><Icon name="right" />
+          </button>)}</div></section>}
+        {byEntity.length > 0 && <section className="panel">
+          <div className="panel-head"><h2>Por entidad</h2></div>
+          <div className="debt-entities">{byEntity.map((item) => <article key={item.entityName} className="debt-entity-card">
+            <div className="debt-entity-header"><button className="debt-entity-head" type="button" aria-label={`Abrir historial de ${item.entityName}`} onClick={() => openEntity(item.entityName)}>
+              <b>{item.entityName}</b><Icon name="right" />
+            </button><div className="debt-entity-summary"><span><small>Saldo pendiente</small><strong>{money(item.totalRemaining, currency)}</strong></span>
+              <button className="btn btn-link debt-entity-config" type="button" aria-label={`Configurar fechas de ${item.entityName}`} onClick={() => setAction({ mode: 'schedule', entityName: item.entityName })}><Icon name="calendar" />Configurar fechas</button>
+            </div></div>
+            <div className="debt-entity-methods">{item.schedules?.map((schedule) => {
+              const methodTotals = summary.byEntityMethod?.find((totals) => totals.entityName === item.entityName && totals.paymentMethod === schedule.paymentMethod);
+              const dueThisMonth = summary.dueThisMonthByEntity?.find((due) => due.entityName === item.entityName && due.paymentMethod === schedule.paymentMethod)?.amount ?? 0;
+              return <div className="debt-entity-method" key={schedule.paymentMethod}>
+                <div><b>{paymentLabels[schedule.paymentMethod]}</b><p>{schedule.paymentMethod === 'credit_card' ? `Corte día ${schedule.cutoffDay} · Pago día ${schedule.paymentDay}` : `Pago día ${schedule.paymentDay}`}</p></div>
+                <div className="debt-entity-method-amounts">
+                  <p><span>{schedule.paymentMethod === 'credit_card' ? 'Saldo usado de la tarjeta' : 'Saldo pendiente'}</span><strong>{money(methodTotals?.totalRemaining ?? 0, currency)}</strong></p>
+                  <p><span>Por pagar este mes</span><strong>{money(dueThisMonth, currency)}</strong></p>
+                </div>
+              </div>;
+            })}</div>
+          </article>)}</div>
+        </section>}
+      </> : <section aria-label={`Historial de ${selectedEntity?.entityName ?? entity}`}>
+        <dl className="kpis debt-kpis debt-entity-kpis">
+          <div className="kpi"><dt>Saldo pendiente</dt><dd>{money(selectedEntity?.totalRemaining ?? 0, currency)}</dd></div>
+          <div className="kpi"><dt>Por pagar este mes</dt><dd>{money(selectedDueThisMonth, currency)}</dd></div>
+        </dl>
+        <div className="toolbar debt-filters debt-detail-filters">
+          <label className="debt-filter-search">Buscar en {selectedEntity?.entityName ?? entity}<input className="input" type="search" placeholder="Descripción" aria-label="Buscar deudas"
             value={search} maxLength={120} onChange={(event) => setSearch(event.target.value)} /></label>
           <label>Estado<select className="select" aria-label="Estado" value={status} onChange={(event) => setStatus(event.target.value)}>
             <option value="">Todas</option><option value="active">Pendientes</option><option value="paid">Pagadas</option>
@@ -109,22 +151,25 @@ export function DebtsPage() {
             <option value="">Todos los medios</option>
             {debtMethods.map((method) => <option key={method} value={method}>{paymentLabels[method]}</option>)}
           </select></label>
-          <label>Orden<select className="select" aria-label="Orden" onChange={(event) => setSort(event.target.value)} value={sort}>
-            <option value="">Orden reciente</option><option value="due">Próximos vencimientos</option>
-          </select></label>
         </div>
-        {entity && <div className="debt-filter-selection"><button type="button" className="btn btn-ghost btn-sm"
-          aria-label={`Quitar filtro por ${entity}`} onClick={() => setEntity('')}>Entidad: {entity} <Icon name="x" /></button></div>}
-        <div aria-busy={request.loading}>
-          {request.loading ? <Loading /> : request.data?.items.length ? <div className="debt-grid">
-            {request.data.items.map((debt) => <DebtCard key={debt.id} debt={debt} currency={currency} onAction={setAction} />)}
-          </div> : <div className="panel empty"><h3>{byEntity.length ? 'No hay deudas con estos filtros' : 'Aún no tienes deudas'}</h3></div>}
-        </div>
-      </section>
+        <div aria-busy={request.loading}>{request.loading ? <Loading /> : selectedMethodSections.length ? <div className="debt-method-sections">{selectedMethodSections.map((section) => <section key={section.paymentMethod} className="panel debt-method-history" aria-label={`${paymentLabels[section.paymentMethod]} de ${selectedEntity?.entityName ?? entity}`}>
+          <div className="panel-head"><div><h2>{paymentLabels[section.paymentMethod]}</h2><p className="sub">Historial de {selectedEntity?.entityName ?? entity}</p></div></div>
+          <dl className="kpis debt-method-kpis">
+            <div className="kpi"><dt>Por pagar este mes</dt><dd>{money(section.totals!.dueThisMonth, currency)}</dd></div>
+            <div className="kpi"><dt>Saldo total pendiente</dt><dd>{money(section.totals!.totalRemaining, currency)}</dd></div>
+            {section.totals!.overdueFromPreviousMonths > 0 && <div className="kpi"><dt>Vencido de meses anteriores</dt><dd>{money(section.totals!.overdueFromPreviousMonths, currency)}</dd></div>}
+          </dl>
+          {section.paymentMethod === 'credit_card' && section.totals!.totalRemaining > 0 && <div className="debt-actions debt-card-total-actions"><button type="button" className="btn btn-primary btn-sm" onClick={() => setAction({ mode: 'cardPayment', entityName: selectedEntity?.entityName ?? entity, remainingAmountCents: Math.round(section.totals!.totalRemaining * 100) })}>Registrar abono a tarjeta</button><button type="button" className="btn btn-ghost btn-sm" onClick={() => setAction({ mode: 'cardPayment', entityName: selectedEntity?.entityName ?? entity, remainingAmountCents: Math.round(section.totals!.totalRemaining * 100), full: true })}>Pagar total de tarjeta</button></div>}
+          {section.totals!.withoutPaymentDate > 0 && <p className="sub debt-no-payment-date">Sin fecha de pago: {money(section.totals!.withoutPaymentDate, currency)} incluido en el saldo total.</p>}
+          {section.debts.length ? <div className="debt-grid">{section.debts.map((debt) => <DebtCard key={debt.id} debt={debt} currency={currency} onAction={setAction} />)}</div>
+            : <p className="sub debt-method-empty">No hay movimientos con los filtros seleccionados.</p>}
+        </section>)}</div> : <div className="panel empty"><h3>No hay deudas de esta entidad con estos filtros</h3></div>}</div>
+      </section>}
     </>}
-    {action && action.mode !== 'schedule' && action.mode !== 'due' && <DebtDialog action={action} currency={currency} onClose={() => setAction(undefined)} onSaved={request.reload} />}
+    {action && action.mode !== 'schedule' && action.mode !== 'due' && action.mode !== 'cardPayment' && <DebtDialog action={action} currency={currency} onClose={() => setAction(undefined)} onSaved={request.reload} />}
     {action?.mode === 'schedule' && <ScheduleDialog action={action} schedules={request.data?.schedules ?? []} onClose={() => setAction(undefined)} onSaved={() => { request.reload(); setMessage('Fechas de pago guardadas.'); }} />}
     {action?.mode === 'due' && <DueDateDialog debt={action.debt} onClose={() => setAction(undefined)} onSaved={request.reload} />}
+    {action?.mode === 'cardPayment' && <CardPaymentDialog action={action} currency={currency} onClose={() => setAction(undefined)} onSaved={request.reload} />}
   </>;
 }
 
@@ -136,7 +181,8 @@ function DebtCard({ debt, currency, onAction }: { debt: Debt; currency: string; 
       <div><h2>{debt.description}</h2><p className="sub">{debt.entityName} · {paymentLabels[debt.paymentMethod]}</p></div>
       <span className={`pill ${status.tone}`}>{status.name}</span>
     </div>
-    <p className="sub"><span className="pill info">{debt.installmentCount ?? 1} {(debt.installmentCount ?? 1) === 1 ? 'cuota' : 'cuotas'}</span>{debt.dueDate && <> · Próximo pago {dateLabel(debt.dueDate)}</>}</p>
+    <p className="sub">{dateLabel(debt.occurredOn)}</p>
+    <p className="sub"><span className="pill info">{(debt.installmentCount ?? 1) === 1 ? '1 cuota' : `Cuota ${debt.nextInstallmentNumber ?? 1} de ${debt.installmentCount}`}</span>{debt.dueDate ? <> · Próximo pago {dateLabel(debt.dueDate)} · {format(debt.nextPaymentAmountCents ?? debt.remainingAmountCents)}</> : <> · Sin fecha de pago</>}</p>
     {debt.note && <p className="sub">{debt.note}</p>}
     <dl className="debt-amounts">
       <div><dt>Monto original</dt><dd>{format(debt.originalAmountCents)}</dd></div>
@@ -148,26 +194,41 @@ function DebtCard({ debt, currency, onAction }: { debt: Debt; currency: string; 
       <i style={{ width: `${debt.paidAmountCents / debt.originalAmountCents * 100}%` }} />
     </div>
     <div className="debt-actions">
-      {debt.remainingAmountCents > 0 && <button type="button" className="btn btn-primary btn-sm" onClick={() => onAction({ mode: 'payment', debt })}>Registrar abono</button>}
-      <details className="debt-more-actions"><summary className="btn btn-ghost btn-sm">Más acciones</summary><div>
-        {debt.remainingAmountCents > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onAction({ mode: 'full', debt })}>Pagar total</button>}
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onAction({ mode: 'history', debt })}>Ver abonos</button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onAction({ mode: 'calendar', debt })}>Ver calendario</button>
-        <button type="button" className="btn btn-ghost btn-sm" onClick={() => onAction({ mode: 'schedule', entityName: debt.entityName, paymentMethod: debt.paymentMethod })}>Configurar fechas</button>
-        {(debt.paymentMethod === 'credit' || debt.expenseId === null) && <button type="button" className="btn btn-ghost btn-sm" onClick={() => onAction({ mode: 'due', debt })}>Definir día de pago</button>}
-        <button type="button" className="btn btn-danger btn-sm" onClick={() => onAction({ mode: 'remove', debt })}>Eliminar deuda</button>
-      </div></details>
+      {debt.remainingAmountCents > 0 && debt.paymentMethod !== 'credit_card' && <button type="button" className="btn btn-primary btn-sm" onClick={() => onAction({ mode: 'payment', debt })}>Registrar abono</button>}
+      <button type="button" className="btn btn-danger btn-sm" onClick={() => onAction({ mode: 'remove', debt })}>Eliminar deuda</button>
     </div>
   </article>;
 }
 
-function DebtDialog({ action, currency, onClose, onSaved }: { action: Exclude<Action, { mode: 'schedule' } | { mode: 'due' }>; currency: string; onClose: () => void; onSaved: () => void }) {
+function CardPaymentDialog({ action, currency, onClose, onSaved }: { action: Extract<Action, { mode: 'cardPayment' }>; currency: string; onClose: () => void; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false); const [error, setError] = useState('');
+  const total = action.remainingAmountCents / 100;
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setBusy(true); setError('');
+    const fields = new FormData(event.currentTarget);
+    try { await api.post('/api/debts/card-payments', { entityName: action.entityName, amount: Number(fields.get('amount')), paidOn: fields.get('date'), paymentMethod: fields.get('paymentMethod'), note: fields.get('note'), full: Boolean(action.full) }); onSaved(); onClose(); }
+    catch (err) { setError(err instanceof Error ? err.message : 'No se pudo registrar el pago.'); } finally { setBusy(false); }
+  };
+  return <Dialog title={action.full ? `Pagar total · ${action.entityName}` : `Abonar a tarjeta · ${action.entityName}`} onClose={onClose} busy={busy}>
+    <p className="sub">El pago se distribuye desde la cuota pendiente más próxima entre todas las compras de esta tarjeta.</p>
+    <form className="form-grid" onSubmit={submit}>
+      <p className="payment-cycle-summary"><span>Saldo total de la tarjeta</span><strong>{money(total, currency)}</strong></p>
+      <label className="field">Monto del abono<input className="input" name="amount" type="number" min="0.01" step="0.01" defaultValue={action.full ? total : ''} readOnly={action.full} required /></label>
+      <div className="form-row"><label className="field">Fecha del abono<input className="input" name="date" type="date" defaultValue={today()} required /></label><label className="field">Medio de pago<select className="select" name="paymentMethod" defaultValue="transfer">{debtPaymentMethods.map((method) => <option key={method} value={method}>{paymentLabels[method]}</option>)}</select></label></div>
+      <label className="field">Nota (opcional)<input className="input" name="note" maxLength={300} /></label>
+      {error && <p className="form-error">{error}</p>}<div className="modal-actions"><button type="button" className="btn btn-ghost" onClick={onClose} disabled={busy}>Cancelar</button><button className="btn btn-primary" disabled={busy}>{action.full ? 'Pagar total de tarjeta' : 'Registrar abono'}</button></div>
+    </form>
+  </Dialog>;
+}
+
+function DebtDialog({ action, currency, onClose, onSaved }: { action: Exclude<Action, { mode: 'schedule' } | { mode: 'due' } | { mode: 'cardPayment' }>; currency: string; onClose: () => void; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [removingPayment, setRemovingPayment] = useState<DebtPayment>();
   const [manualPaymentMethod, setManualPaymentMethod] = useState<PaymentSchedule['paymentMethod']>('credit');
   const [manualEntity, setManualEntity] = useState('');
   const [manualPaymentDay, setManualPaymentDay] = useState<number | ''>('');
+  const [manualCutoffDay, setManualCutoffDay] = useState<number | ''>('');
   const [manualOccurredOn, setManualOccurredOn] = useState(today());
   const [manualFirstDueOn, setManualFirstDueOn] = useState('');
   const [manualInstallmentCount, setManualInstallmentCount] = useState(1);
@@ -178,15 +239,18 @@ function DebtDialog({ action, currency, onClose, onSaved }: { action: Exclude<Ac
     && item.entityName.trim().toLocaleLowerCase('es') === manualEntity.trim().toLocaleLowerCase('es'));
   useEffect(() => {
     if (action.mode !== 'create') return;
-    if (!manualSchedule) { setManualPaymentDay(''); setManualFirstDueOn(''); return; }
+    if (!manualSchedule) { setManualPaymentDay(''); setManualCutoffDay(''); setManualFirstDueOn(''); return; }
     if (manualPaymentMethod === 'credit') {
       setManualPaymentDay(manualSchedule.paymentDay);
-      setManualFirstDueOn(monthPaymentDate(manualOccurredOn, manualSchedule.paymentDay));
     } else if (manualSchedule.cutoffDay) {
-      setManualPaymentDay(manualSchedule.paymentDay);
-      setManualFirstDueOn(cardPaymentDate(manualOccurredOn, manualSchedule.cutoffDay, manualSchedule.paymentDay).dueDate);
+      setManualCutoffDay(manualSchedule.cutoffDay); setManualPaymentDay(manualSchedule.paymentDay);
     }
-  }, [action.mode, manualPaymentMethod, manualEntity, manualOccurredOn, manualSchedule]);
+  }, [action.mode, manualPaymentMethod, manualEntity, manualSchedule]);
+  useEffect(() => {
+    if (action.mode !== 'create') return;
+    if (manualPaymentMethod === 'credit') setManualFirstDueOn(manualPaymentDay === '' ? '' : monthPaymentDate(manualOccurredOn, manualPaymentDay));
+    else setManualFirstDueOn(manualCutoffDay === '' || manualPaymentDay === '' ? '' : cardPaymentDate(manualOccurredOn, manualCutoffDay, manualPaymentDay).dueDate);
+  }, [action.mode, manualPaymentMethod, manualOccurredOn, manualCutoffDay, manualPaymentDay]);
   const history = useApi((signal) => action.mode === 'history'
     ? api.get<{ payments: DebtPayment[] }>(paymentPath(action.debt), undefined, { signal })
     : Promise.resolve({ payments: [] }), [action]);
@@ -217,8 +281,19 @@ function DebtDialog({ action, currency, onClose, onSaved }: { action: Exclude<Ac
     const fields = new FormData(event.currentTarget);
     const common = { amount: Number(fields.get('amount')), note: fields.get('note'), paymentMethod: fields.get('paymentMethod') };
     if (action.mode === 'create') {
-      void run(() => api.post('/api/debts', { ...common, description: fields.get('description'), entityName: manualEntity, occurredOn: manualOccurredOn, paymentDay: manualPaymentDay === '' ? null : manualPaymentDay,
-        installmentCount: manualInstallmentCount, firstInstallmentDueOn: manualFirstDueOn || null }));
+      void run(async () => {
+        const newSchedule = !manualSchedule && manualEntity.trim();
+        if (newSchedule && manualPaymentMethod === 'credit_card' && (manualCutoffDay === '') !== (manualPaymentDay === '')) {
+          throw new Error('Indica los días de corte y pago para guardar esta configuración.');
+        }
+        return api.post('/api/debts', { ...common, description: fields.get('description'), entityName: manualEntity, occurredOn: manualOccurredOn,
+          paymentDay: manualPaymentDay === '' ? null : manualPaymentDay, installmentCount: manualInstallmentCount,
+          firstInstallmentDueOn: manualFirstDueOn || null,
+          ...(newSchedule && manualPaymentDay !== '' ? { newPaymentSchedule: {
+            cutoffDay: manualPaymentMethod === 'credit_card' ? manualCutoffDay : null, paymentDay: manualPaymentDay,
+          } } : {}),
+        });
+      });
     } else if (action.mode === 'payment') {
       void run(() => api.post(paymentPath(action.debt), { ...common, paidOn: fields.get('date') }));
     }
@@ -234,11 +309,13 @@ function DebtDialog({ action, currency, onClose, onSaved }: { action: Exclude<Ac
         </select></label>
         <PaymentEntityField entities={entities} value={manualEntity} onChange={setManualEntity} paymentMethod={manualPaymentMethod} />
       </div>
-      {manualPaymentMethod === 'credit' && <label className="field">Día de pago de esta deuda<input className="input" name="paymentDay" type="number" min="1" max="31" inputMode="numeric" placeholder="Ej. 15" value={manualPaymentDay} onChange={(event) => { const value = event.target.value === '' ? '' : Number(event.target.value); setManualPaymentDay(value); setManualFirstDueOn(value === '' ? '' : monthPaymentDate(manualOccurredOn, value)); }} /><span className="hint">{manualSchedule ? `Según la configuración de ${manualSchedule.entityName}. Puedes ajustarlo solo para esta deuda.` : 'Se repite cada mes y define la fecha de todas las cuotas.'}</span></label>}
-      {manualFirstDueOn && <div className="payment-cycle-summary"><span>{manualSchedule ? `Según la configuración de ${manualSchedule.entityName}` : 'Calendario de esta deuda'}</span>{manualPaymentMethod === 'credit_card' && manualSchedule?.cutoffDay ? <><strong>Corte día {manualSchedule.cutoffDay} · Pago día {manualSchedule.paymentDay}</strong><p>Este gasto cierra el {dateLabel(cardPaymentDate(manualOccurredOn, manualSchedule.cutoffDay, manualSchedule.paymentDay).cutoffDate)} y su primer pago es el {dateLabel(manualFirstDueOn)}.</p></> : <><strong>Primer pago: {dateLabel(manualFirstDueOn)}</strong><p>El día {manualPaymentDay} será el mismo para cada cuota.</p></>}</div>}
-      {manualPaymentMethod === 'credit_card' && !manualSchedule && <p className="hint">No hay fechas configuradas para esta tarjeta. Puedes definirlas en Configurar fechas o indicar el primer pago si registras varias cuotas.</p>}
+      {manualPaymentMethod === 'credit' && <label className="field">Día de pago de esta deuda<input className="input" name="paymentDay" type="number" min="1" max="31" inputMode="numeric" placeholder="Ej. 15" value={manualPaymentDay} onChange={(event) => setManualPaymentDay(event.target.value === '' ? '' : Number(event.target.value))} /><span className="hint">{manualSchedule ? `Según la configuración de ${manualSchedule.entityName}. Puedes ajustarlo solo para esta deuda.` : 'Al guardar, se usará como predeterminado para futuros movimientos de esta entidad.'}</span></label>}
+      {manualPaymentMethod === 'credit_card' && !manualSchedule && <><div className="form-row"><label className="field">Día de corte<input className="input" type="number" min="1" max="31" inputMode="numeric" placeholder="Ej. 20" value={manualCutoffDay} onChange={(event) => setManualCutoffDay(event.target.value === '' ? '' : Number(event.target.value))} /></label>
+        <label className="field">Día de pago<input className="input" type="number" min="1" max="31" inputMode="numeric" placeholder="Ej. 5" value={manualPaymentDay} onChange={(event) => setManualPaymentDay(event.target.value === '' ? '' : Number(event.target.value))} /></label></div><p className="hint">Al guardar ambos días, quedarán como predeterminados para esta tarjeta.</p></>}
+      {manualFirstDueOn && <div className="payment-cycle-summary"><span>{manualSchedule ? `Según la configuración de ${manualSchedule.entityName}` : 'Calendario de esta deuda'}</span>{manualPaymentMethod === 'credit_card' && manualCutoffDay !== '' ? <><strong>Corte día {manualCutoffDay} · Pago día {manualPaymentDay}</strong><p>Este gasto cierra el {dateLabel(cardPaymentDate(manualOccurredOn, manualCutoffDay, manualPaymentDay as number).cutoffDate)} y su primer pago es el {dateLabel(manualFirstDueOn)}.</p></> : <><strong>Primer pago: {dateLabel(manualFirstDueOn)}</strong><p>El día {manualPaymentDay} será el mismo para cada cuota.</p></>}</div>}
+      {manualPaymentMethod === 'credit_card' && !manualSchedule && <p className="hint">Si no indicas ambos días, puedes continuar sin guardar una configuración.</p>}
       <label className="field">Número de cuotas<input className="input" name="installmentCount" type="number" min="1" max="360" step="1" inputMode="numeric" value={manualInstallmentCount} onChange={(event) => setManualInstallmentCount(Math.max(1, Number(event.target.value) || 1))} required /></label>
-      {manualInstallmentCount > 1 && !manualFirstDueOn && <label className="field">Fecha del primer pago<input className="input" name="firstInstallmentDueOn" type="date" min="1990-01-01" max="2100-12-31" value={manualFirstDueOn} onChange={(event) => setManualFirstDueOn(event.target.value)} required /><span className="hint">Necesaria mientras no definas un día de pago.</span></label>}
+      {manualInstallmentCount > 1 && (manualPaymentDay === '' || (manualPaymentMethod === 'credit_card' && manualCutoffDay === '')) && <label className="field">Fecha del primer pago<input className="input" name="firstInstallmentDueOn" type="date" min="1990-01-01" max="2100-12-31" value={manualFirstDueOn} onChange={(event) => setManualFirstDueOn(event.target.value)} required /><span className="hint">Necesaria mientras no definas un día de pago.</span></label>}
       <div className="form-row">
         <label className="field">Monto original<input className="input mono" name="amount" type="number" inputMode="decimal" min="0.01" step="0.01" required /></label>
         <label className="field">Fecha de la deuda<input className="input" name="date" type="date" value={manualOccurredOn} onChange={(event) => setManualOccurredOn(event.target.value)} min="1990-01-01" max="2100-12-31" required /></label>

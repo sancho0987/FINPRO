@@ -22,8 +22,8 @@ function registerDebtRoutes(router, storeFor, idSchema) {
   router.put('/debts/schedules', validate('body', S.paymentSchedule), async (req, res) => {
     res.json({ schedule: scheduleDto(await storeFor(req).saveSchedule(req.valid.body)) });
   });
-  router.delete('/debts/schedules/:entityName', async (req, res) => {
-    await storeFor(req).removeSchedule(req.params.entityName);
+  router.delete('/debts/schedules/:entityName', validate('query', S.scheduleRemoval), async (req, res) => {
+    await storeFor(req).removeSchedule(req.params.entityName, req.valid.query.paymentMethod);
     res.json({ ok: true });
   });
   router.get('/debts/entities', async (req, res) => {
@@ -41,6 +41,9 @@ function registerDebtRoutes(router, storeFor, idSchema) {
   });
   router.get('/debts/:id/installments', async (req, res) => {
     res.json({ installments: (await storeFor(req).installmentCalendar(debtId(req))).map(installmentDto) });
+  });
+  router.post('/debts/card-payments', validate('body', S.cardPayment), async (req, res) => {
+    res.status(201).json({ debts: (await storeFor(req).recordCardPayment(req.valid.body)).map(debtDto) });
   });
   router.post('/debts/:id/payments', validate('body', S.debtPayment), async (req, res) => {
     res.status(201).json({ debt: debtDto(await storeFor(req).recordPayment(debtId(req), req.valid.body)) });

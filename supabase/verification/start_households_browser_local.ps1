@@ -153,6 +153,8 @@ $f$;
   foreach ($migration in ($migrations | Where-Object Name -GE $personalMigration)) {
     Invoke-Pg -f $migration.FullName
   }
+  Invoke-Pg -f 'supabase/verification/household_rejoin_test.sql'
+  Write-Output 'PASS legacy rejoin preserves and restores both household histories'
   $personalAfter = @(Invoke-Pg -At -f 'supabase/verification/preflight_202611300002.sql')
   if ($personalAfter[0] -ne 't|t|t|t|t|f' -or $personalAfter[-1] -ne 't') { throw 'Personal budget schema or household budget grant is incomplete' }
   $personalEndpoint = "$restBase/personal_finance_settings?select=user_id&limit=0"

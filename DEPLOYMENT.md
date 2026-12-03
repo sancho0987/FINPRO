@@ -9,8 +9,9 @@ respaldo verificable y aprobación del responsable del entorno.
 1. Configura un proyecto Supabase exclusivo para el entorno (staging o
    producción); no reutilices credenciales entre entornos.
 2. Define el dominio HTTPS de la aplicación y prepara un subdominio de staging.
-3. Ejecuta localmente `npm ci`, `npm run lint`, `npm run format:check`,
-   `npm test` y `npm run test:e2e` desde el commit que se desplegará.
+3. Instala con `npm ci` y `npm --prefix client ci`. Ejecuta `npm run lint`,
+   `npm test`, `npm run build` y `npm run test:e2e` desde el commit que se desplegará.
+   Audita ambos árboles con `npm audit --audit-level=high` y `npm --prefix client audit --audit-level=high`.
 4. Lee `RUNBOOK_INCIDENTS_BACKUP.md`, realiza el respaldo correspondiente y
    ejecuta los SQL de solo lectura de `supabase/verification/` contra el entorno
    objetivo antes de migrar.
@@ -84,7 +85,8 @@ Supabase o con una clave no pública.
    uses `supabase migration repair` para ocultar diferencias de esquema.
 2. Ejecuta `SMOKE_TESTS_STAGING.md`; corrige cualquier fallo antes de producción.
 3. En Render, conecta el repositorio o usa `render.yaml`; el build es
-   `npm ci && npm run build`, el inicio es `npm start` y el health check es
+   `npm ci --include=dev && npm --prefix client ci --include=dev && npm run build`.
+   La versión de Node está fijada en `render.yaml`. El inicio es `npm start` y el health check es
    `/api/health`. El build genera `client/dist`, incluyendo
    `/oauth-callback.html`; sin él el servidor puede seguir entregando una
    pantalla de login legada y no podrá intercambiar la sesión de Google.

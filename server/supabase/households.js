@@ -15,6 +15,7 @@ const invitationBody = S.invitationSettings;
 const requestParams = z.object({ id: z.uuid() });
 const decisionBody = z.object({ accept: z.boolean() });
 const householdTarget = z.object({ householdId: z.uuid() });
+const restoreBody = householdTarget.partial();
 
 function requireHousehold(req, _res, next) {
   next(req.householdId ? undefined : conflict('Primero crea un hogar o únete a uno desde Familia.'));
@@ -51,8 +52,9 @@ function registerHouseholdRoutes(router) {
     const id = await householdRpc(req, 'create_household', { p_name: req.valid.body.name });
     res.status(201).json({ id });
   });
-  router.post('/household/restore', async (req, res) => {
-    res.json({ id: await householdRpc(req, 'restore_household') });
+  router.post('/household/restore', validate('body', restoreBody), async (req, res) => {
+    const id = req.valid.body.householdId;
+    res.json({ id: await householdRpc(req, 'restore_household', id ? { p_household_id: id } : undefined) });
   });
   router.post('/household/code', requireHousehold, validate('body', invitationBody), async (req, res) => {
     const code = createInvitationCode();

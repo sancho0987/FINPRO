@@ -41,7 +41,7 @@ const money = (label, { allowZero = false } = {}) =>
     .refine((n) => n <= 999999999999, `${label} es demasiado grande.`)
     .refine((n) => {
       const cents = Math.round(n * 100);
-      return n === cents / 100 || Math.abs(n * 100 - cents) < 1e-6;
+      return (allowZero || cents > 0) && (n === cents / 100 || Math.abs(n * 100 - cents) < 1e-6);
     }, `${label} admite máximo 2 decimales.`);
 
 const dateStr = z

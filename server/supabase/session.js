@@ -38,17 +38,28 @@ async function activeMembership(db, userId) {
 }
 
 async function provisionMissingHousehold(db, userId) {
-  const result = await db.rpc('provision_current_household');
+  let result = await db.rpc('provision_current_household', { p_preserve_household_state: true });
+  if (result.error?.code === 'PGRST202') result = await db.rpc('provision_current_household');
   if (result.error) throw onboardingError(result.error);
   if (result.data?.status === 'inactive') {
     throw new AppError(403, 'HOUSEHOLD_ACCESS_INACTIVE', 'Tu acceso al hogar está desactivado. Contacta a la persona administradora del hogar.');
   }
 
   const membership = await activeMembership(db, userId);
-  if (!membership) {
+  if (!membership && result.data?.status !== 'without_household') {
     throw new AppError(503, 'ONBOARDING_UNAVAILABLE', 'No pudimos confirmar la inicialización de tu hogar. Inténtalo de nuevo en unos minutos.');
   }
   return membership;
+}
+
+function authUnavailable(error) {
+  const status = error?.status;
+  return Boolean(error) && (error.name === 'AuthRetryableFetchError' || status == null
+    || status === 0 || status === 408 || status === 429 || status >= 500 || error.code === 'refresh_token_already_used');
+}
+
+function sessionUnavailable() {
+  return new AppError(503, 'SESSION_PROVIDER_UNAVAILABLE', 'El servicio de sesión no está disponible. Inténtalo de nuevo.');
 }
 
 async function loadSupabaseSession(req, res) {
@@ -61,10 +72,12 @@ async function loadSupabaseSession(req, res) {
   let user = null;
   if (access) {
     const checked = await authClient.auth.getUser(access);
+    if (authUnavailable(checked.error)) throw sessionUnavailable();
     if (!checked.error) user = checked.data.user;
   }
   if (!user && refresh) {
     const renewed = await authClient.auth.refreshSession({ refresh_token: refresh });
+    if (authUnavailable(renewed.error)) throw sessionUnavailable();
     if (!renewed.error && renewed.data.session) {
       session = renewed.data.session;
       user = renewed.data.user;
@@ -83,15 +96,15 @@ async function loadSupabaseSession(req, res) {
   let membership = await activeMembership(db, user.id);
   if (!membership) membership = await provisionMissingHousehold(db, user.id);
   req.supabase = db;
-  req.householdId = membership.household_id;
-  req.membershipRole = membership.role;
+  req.householdId = membership?.household_id ?? null;
+  req.membershipRole = membership?.role ?? null;
   req.sessionId = null;
   req.user = {
     id: user.id,
     name: user.user_metadata?.full_name || user.email?.split('@')[0] || 'Usuario',
     userMetadata: user.user_metadata || {},
     email: user.email,
-    role: membership.role === 'owner' || membership.role === 'admin' ? 'admin' : 'user',
+    role: req.membershipRole === 'owner' || req.membershipRole === 'admin' ? 'admin' : 'user',
     isActive: true,
     createdAt: user.created_at,
     lastLoginAt: user.last_sign_in_at,

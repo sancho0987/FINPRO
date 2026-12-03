@@ -34,4 +34,5 @@ const iconShapes = {
   up: <><path d="M12 19V5M5 12l7-7 7 7"/></>,
   down: <><path d="M12 5v14M19 12l-7 7-7-7"/></>,
   wallet: <><path d="M20 7H5a2 2 0 010-4h13v4zM3 5v14a2 2 0 002 2h15V7"/><circle cx="16.5" cy="14" r="1.2"/></>,
+  calendar: <><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4M17 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"/></>,
 };
