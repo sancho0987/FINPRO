@@ -3,10 +3,11 @@ import { api } from '../api';
 import { useAuth } from '../contexts/AuthContext';
 import { personalCategories } from '../legacy/personal-categories.mjs';
 import { dateLabel, money, today } from '../lib';
-import type { FinancialScope, PaymentMethod, Transaction } from '../types';
+import type { FinancialScope, Household, PaymentMethod, PersonalFinanceSettings, Transaction } from '../types';
 import { Avatar } from './Avatar';
 import { Icon } from './Icon';
 import { Dialog } from './Dialog';
+import { InstallmentSelect } from './InstallmentSelect';
 import { debtMethods, debtPaymentMethods, PaymentEntityField, paymentLabels, usePaymentEntities, usePaymentSchedules } from './PaymentDetails';
 
 const cardCycle = (date: string, cutoffDay: number, paymentDay: number) => {
@@ -33,11 +34,18 @@ const addMonths = (date: string, count: number) => {
   const y = Math.floor(target / 12); const m = target % 12 + 1;
   return `${y}-${String(m).padStart(2, '0')}-${String(Math.min(day, new Date(y, m, 0).getDate())).padStart(2, '0')}`;
 };
+const formatAmountInput = (value: string) => {
+  const cleaned = value.replace(/[^\d,]/g, '');
+  const [integer, ...decimals] = cleaned.split(',');
+  const grouped = integer.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return decimals.length ? `${grouped},${decimals.join('').slice(0, 2)}` : grouped;
+};
+const parseAmountInput = (value: string) => Number(value.replace(/\./g, '').replace(',', '.'));
 
 export function TransactionModal({ transaction, onClose, onSaved }: {
   transaction?: Transaction; onClose: () => void; onSaved: () => void | Promise<void>;
 }) {
-  const { user, scope, sharedHouseholds, householdId, categories, members, settings } = useAuth();
+  const { user, scope, sharedHouseholds, householdId, categories, members, settings, revision } = useAuth();
   const id = useId();
   const [visibility, setVisibility] = useState<FinancialScope>(transaction?.visibility ?? (sharedHouseholds && !householdId ? 'personal' : scope));
   const [type, setType] = useState(transaction?.type ?? 'gasto');
@@ -47,7 +55,7 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
   const [debtCutoffDay, setDebtCutoffDay] = useState<number | ''>('');
   const [calendarEdited, setCalendarEdited] = useState(false);
   const [occurredOn, setOccurredOn] = useState(transaction?.date.slice(0, 10) ?? today());
-  const [amount, setAmount] = useState(transaction?.amount?.toString() ?? '');
+  const [amount, setAmount] = useState(() => formatAmountInput(transaction?.amount?.toString().replace('.', ',') ?? ''));
   const [installmentCount, setInstallmentCount] = useState(transaction?.installmentCount ?? 1);
   const [firstInstallmentDueOn, setFirstInstallmentDueOn] = useState(transaction?.firstInstallmentDueOn ?? '');
   const [memberId, setMemberId] = useState(() => String(
@@ -57,9 +65,13 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
   const expense = categories.find((category) => category.id !== income?.id);
   const [categoryId, setCategoryId] = useState(String(transaction?.categoryId ?? transaction?.category?.id ?? (type === 'ingreso' ? income?.id : expense?.id) ?? categories[0]?.id ?? ''));
   const [personalCategory, setPersonalCategory] = useState(transaction?.personalCategory ?? '');
+  const [categoryOverridden, setCategoryOverridden] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [personalAntLimit, setPersonalAntLimit] = useState<number | null>(null);
+  const [personalLimitError, setPersonalLimitError] = useState(false);
+  const [householdAccounts, setHouseholdAccounts] = useState<{ householdId: string; members: Household['members'] } | null>(null);
   const personal = sharedHouseholds && visibility === 'personal';
   const paymentScope = !sharedHouseholds || personal;
   const entities = usePaymentEntities(paymentScope && paymentMethod !== 'cash');
@@ -67,11 +79,33 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
   const changePaymentMethod = (method: PaymentMethod) => {
     setCalendarEdited(true);
     setPaymentMethod(method);
+    if (method === 'credit' || method === 'credit_card') setInstallmentCount((current) => Math.min(current, method === 'credit_card' ? 36 : 48));
     if (method === 'cash') setPaymentEntity('');
   };
   const schedule = schedules.find((item) => item.paymentMethod === paymentMethod
     && item.entityName.trim().toLocaleLowerCase('es') === paymentEntity.trim().toLocaleLowerCase('es'));
   const debtPurchase = paymentScope && type === 'gasto' && (paymentMethod === 'credit' || paymentMethod === 'credit_card');
+  useEffect(() => {
+    if (!sharedHouseholds || !householdId || personal) return;
+    const controller = new AbortController();
+    api.get<Household>('/api/household', undefined, { signal: controller.signal })
+      .then((home) => { if (!controller.signal.aborted && home.id === householdId) setHouseholdAccounts({ householdId, members: home.members }); })
+      .catch(() => { if (!controller.signal.aborted) setHouseholdAccounts(null); });
+    return () => controller.abort();
+  }, [sharedHouseholds, householdId, personal, revision]);
+  useEffect(() => {
+    if (!personal) return;
+    let cancelled = false;
+    setPersonalAntLimit(null); setPersonalLimitError(false);
+    api.get<{ settings: PersonalFinanceSettings }>('/api/personal-finance')
+      .then((result) => { if (!cancelled) setPersonalAntLimit(result.settings.antLimit); })
+      .catch(() => { if (!cancelled) setPersonalLimitError(true); });
+    return () => { cancelled = true; };
+  }, [personal]);
+  const antCategory = categories.find((category) => category.isAnt);
+  const antLimit = personal ? personalAntLimit : settings?.antLimit ?? 0;
+  const autoAnt = !transaction && !categoryOverridden && type === 'gasto' && !debtPurchase && antLimit !== null && antLimit > 0
+    && parseAmountInput(amount) > 0 && parseAmountInput(amount) < antLimit && (personal || Boolean(antCategory));
   const keepStoredCalendar = Boolean(transaction?.firstInstallmentDueOn) && !calendarEdited;
   useEffect(() => {
     if (!debtPurchase || keepStoredCalendar) return;
@@ -88,7 +122,7 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
     else setFirstInstallmentDueOn(debtCutoffDay === '' || debtPaymentDay === '' ? '' : cardCycle(occurredOn, debtCutoffDay as number, debtPaymentDay as number).dueDate);
   }, [debtPurchase, paymentMethod, occurredOn, debtCutoffDay, debtPaymentDay, keepStoredCalendar]);
   const firstDue = firstInstallmentDueOn;
-  const cents = Math.round(Number(amount || 0) * 100);
+  const cents = Math.round(parseAmountInput(amount || '0') * 100);
   const planPreview = debtPurchase && cents > 0 && firstDue ? Array.from({ length: installmentCount }, (_, index) => ({
     dueOn: addMonths(firstDue, index), amountCents: index === installmentCount - 1 ? cents - Math.floor(cents / installmentCount) * (installmentCount - 1) : Math.floor(cents / installmentCount),
   })) : [];
@@ -96,6 +130,8 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
   const assigned = assignments.find((member) => String(member.id) === memberId);
   const responsible = assigned;
   const responsibleName = assigned?.accountName ?? assigned?.name;
+  const account = householdAccounts?.householdId === householdId ? householdAccounts.members.find((entry) => entry.id === assigned?.accountId) : undefined;
+  const responsibleAvatar = assigned?.accountId && assigned.accountId === user?.id ? user.avatar : assigned?.accountId ? account?.avatar : assigned?.avatar;
   const categoryNames = [...new Set([...personalCategories.keys(), ...(transaction?.personalCategory ? [transaction.personalCategory] : [])])];
   const currency = personal ? 'COP' : settings?.currency ?? 'COP';
 
@@ -112,16 +148,19 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
   };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (personal && personalAntLimit === null && !transaction && type === 'gasto' && !debtPurchase) {
+      setError('No se pudo confirmar el límite de gasto hormiga. Cierra y vuelve a abrir el formulario.'); return;
+    }
     const fields = new FormData(event.currentTarget);
     const body = {
-      type, amount: Number(fields.get('amount')), date: fields.get('date'),
+      type, amount: parseAmountInput(amount), date: fields.get('date'),
       description: fields.get('description'), note: fields.get('note'),
       ...(sharedHouseholds ? { visibility } : {}),
       ...(paymentScope ? { paymentMethod, paymentEntity: paymentMethod === 'cash' ? null : paymentEntity.trim() } : {}),
       ...(paymentScope && paymentMethod === 'credit' ? { debtPaymentDay: debtPaymentDay === '' ? null : Number(debtPaymentDay) } : {}),
       ...(debtPurchase ? { installmentCount, firstInstallmentDueOn: firstDue || null } : {}),
-      ...(personal ? { personalCategory: personalCategory || undefined } : {
-        categoryId, memberId: memberId || null,
+      ...(personal ? { personalCategory: autoAnt ? 'Gastos Hormiga' : personalCategory || undefined } : {
+        categoryId: autoAnt ? String(antCategory!.id) : categoryId, memberId: memberId || null,
       }),
     };
     void run(async () => {
@@ -160,7 +199,17 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
       <div className="field"><label htmlFor={`${id}-visibility`}>Visibilidad</label>{sharedHouseholds && householdId && !transaction
         ? <select id={`${id}-visibility`} className="select" value={visibility} onChange={(event) => setVisibility(event.target.value as FinancialScope)}><option value="shared">Compartido con el hogar</option><option value="personal">Personal · solo yo</option></select>
         : <input id={`${id}-visibility`} className="input" value={paymentScope ? 'Personal · solo yo' : 'Compartido con el hogar'} readOnly />}</div>
-      <div className="field"><label htmlFor={`${id}-amount`}>Monto</label><input id={`${id}-amount`} className="input mono" name="amount" type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="0" value={amount} onChange={(event) => setAmount(event.target.value)} required />
+      <div className="field"><label htmlFor={`${id}-amount`}>Monto</label><input id={`${id}-amount`} className="input mono" name="amount" type="text" inputMode="decimal" placeholder="0" value={amount} onKeyDown={(event) => {
+        const input = event.currentTarget; const start = input.selectionStart; const end = input.selectionEnd;
+        if (start === null || end === null || start !== end) return;
+        if (event.key === 'Backspace' && start > 1 && input.value[start - 1] === '.') input.setSelectionRange(start - 2, start);
+        if (event.key === 'Delete' && input.value[start] === '.') input.setSelectionRange(start, Math.min(start + 2, input.value.length));
+      }} onChange={(event) => {
+        const input = event.currentTarget; const position = input.selectionStart ?? input.value.length;
+        const significantBeforeCursor = input.value.slice(0, position).replace(/[^\d,]/g, '').length;
+        const formatted = formatAmountInput(input.value); setAmount(formatted);
+        requestAnimationFrame(() => { let cursor = 0; let seen = 0; while (cursor < formatted.length && seen < significantBeforeCursor) { if (/[\d,]/.test(formatted[cursor])) seen++; cursor++; } input.setSelectionRange(cursor, cursor); });
+      }} required />
         <span className="hint">Moneda {personal ? 'personal' : 'del hogar'} · {currency}</span></div>
       <div className="field"><label htmlFor={`${id}-description`}>Descripción</label><input id={`${id}-description`} className="input" name="description" maxLength={120} placeholder="Ej: Mercado de la semana" defaultValue={transaction?.description ?? ''} required /></div>
       {paymentScope && <div className="form-row">
@@ -179,15 +228,15 @@ export function TransactionModal({ transaction, onClose, onSaved }: {
         <label className="field">Día de pago<input className="input" type="number" min="1" max="31" inputMode="numeric" placeholder="Ej. 5" value={debtPaymentDay} onChange={(event) => { setCalendarEdited(true); setDebtPaymentDay(event.target.value === '' ? '' : Number(event.target.value)); }} /></label></div><p className="hint">Al guardar ambos días, quedarán como predeterminados para esta tarjeta.</p></>}
       {debtPurchase && firstDue && <div className="payment-cycle-summary"><span>{schedule ? `Según la configuración de ${schedule.entityName}` : 'Calendario de este movimiento'}</span>{paymentMethod === 'credit_card' && schedule?.cutoffDay ? <><strong>Corte día {schedule.cutoffDay} · Pago día {schedule.paymentDay}</strong><p>Este gasto cierra el {dateLabel(cardCycle(occurredOn, schedule.cutoffDay, schedule.paymentDay).cutoffDate)} y su primer pago es el {dateLabel(firstDue)}.</p></> : <><strong>Primer pago: {dateLabel(firstDue)}</strong><p>El día {debtPaymentDay} será el mismo para cada cuota.</p></>}</div>}
       {paymentScope && type === 'gasto' && paymentMethod === 'credit_card' && !schedule && <p className="hint">Si no indicas ambos días, puedes continuar sin guardar una configuración.</p>}
-      {debtPurchase && <><label className="field">Número de cuotas<input className="input" type="number" min="1" step="1" inputMode="numeric" value={installmentCount} onChange={(event) => setInstallmentCount(Math.max(1, Number(event.target.value) || 1))} required /></label>
+      {debtPurchase && <><InstallmentSelect method={paymentMethod as 'credit' | 'credit_card'} value={installmentCount} onChange={setInstallmentCount} historicalCount={transaction?.paymentMethod === paymentMethod ? transaction.installmentCount : undefined} />
         {installmentCount > 1 && (debtPaymentDay === '' || (paymentMethod === 'credit_card' && debtCutoffDay === '')) && <label className="field">Fecha del primer pago<input className="input" type="date" value={firstInstallmentDueOn} onChange={(event) => setFirstInstallmentDueOn(event.target.value)} required /><span className="hint">Necesaria mientras no definas un día de pago.</span></label>}
         {planPreview.length > 0 && <details className="installment-preview"><summary>Primera cuota: {money(planPreview[0].amountCents / 100, currency)} · {dateLabel(planPreview[0].dueOn)} · {installmentCount} mes(es)</summary><p className="hint">El total se distribuye desde el monto registrado; intereses o cargos solo se incluyen si ya forman parte de ese monto.</p><ol>{planPreview.map((item, index) => <li key={item.dueOn}>Cuota {index + 1}: {money(item.amountCents / 100, currency)} · {dateLabel(item.dueOn)}</li>)}</ol></details>}</>}
       <div className="form-row">
-        {personal ? <div className="field"><label htmlFor={`${id}-category`}>Categoría personal</label><select id={`${id}-category`} className="select" value={personalCategory} onChange={(event) => setPersonalCategory(event.target.value)}><option value="">Sin categoría</option>{categoryNames.map((name) => <option value={name} key={name}>{personalCategories.get(name)?.emoji ?? '🏷️'} {name}</option>)}</select></div>
-          : <><div className="field"><label htmlFor={`${id}-category`}>Categoría familiar</label><select id={`${id}-category`} className="select" value={categoryId} onChange={(event) => setCategoryId(event.target.value)} required>{!categories.length && <option value="">Elige una categoría</option>}{categories.map((category) => <option key={category.id} value={category.id}>{category.emoji} {category.name}</option>)}</select></div>
-          <div className="field"><label htmlFor={`${id}-member`}>Miembro</label><select className="select" id={`${id}-member`} value={memberId} onChange={(event) => setMemberId(event.target.value)}><option value="">Sin asignar</option>{assignments.map((member) => <option key={member.id} value={member.id}>{member.emoji} {member.accountName ?? member.name}</option>)}</select></div></>}
+        {!debtPurchase && (personal ? <div className="field"><label htmlFor={`${id}-category`}>Categoría personal</label><select id={`${id}-category`} className="select" value={autoAnt ? 'Gastos Hormiga' : personalCategory} onChange={(event) => { setCategoryOverridden(true); setPersonalCategory(event.target.value); }}><option value="">Sin categoría</option>{categoryNames.map((name) => <option value={name} key={name}>{personalCategories.get(name)?.emoji ?? '🏷️'} {name}</option>)}</select>{autoAnt && <span className="hint">Sugerida por el límite de gasto hormiga. Puedes cambiarla.</span>}{personalLimitError && !transaction && type === 'gasto' && <span className="hint">No se pudo cargar el límite de gasto hormiga.</span>}</div>
+          : <div className="field"><label htmlFor={`${id}-category`}>Categoría familiar</label><select id={`${id}-category`} className="select" value={autoAnt ? String(antCategory!.id) : categoryId} onChange={(event) => { setCategoryOverridden(true); setCategoryId(event.target.value); }} required>{!categories.length && <option value="">Elige una categoría</option>}{categories.map((category) => <option key={category.id} value={category.id}>{category.emoji} {category.name}</option>)}</select>{autoAnt && <span className="hint">Sugerida por el límite de gasto hormiga. Puedes cambiarla.</span>}</div>)}
+        {!personal && <div className="field"><label htmlFor={`${id}-member`}>Miembro</label><select className="select" id={`${id}-member`} value={memberId} onChange={(event) => setMemberId(event.target.value)}><option value="">Sin asignar</option>{assignments.map((member) => <option key={member.id} value={member.id}>{member.emoji} {member.accountName ?? member.name}</option>)}</select></div>}
       </div>
-      {!personal && <div className="tx-member-preview" aria-live="polite">{responsible && responsibleName ? <><span>Responsable</span><Avatar value={responsible.avatar} name={responsibleName} size={28} color={assigned?.color} showDefault /><b>{responsibleName}</b></> : <span>Movimiento sin integrante asignado</span>}</div>}
+      {!personal && <div className="tx-member-preview" aria-live="polite">{responsible && responsibleName ? <><span>Responsable</span><Avatar value={responsibleAvatar} name={responsibleName} size={28} color={assigned?.color} showDefault /><b>{responsibleName}</b></> : <span>Movimiento sin integrante asignado</span>}</div>}
       <div className="field"><label htmlFor={`${id}-date`}>Fecha</label><input id={`${id}-date`} className="input" name="date" type="date" min="1990-01-01" max="2100-12-31" value={occurredOn} onChange={(event) => { setCalendarEdited(true); setOccurredOn(event.target.value); }} required /></div>
       <div className="field"><label htmlFor={`${id}-note`}>Nota (opcional)</label><input id={`${id}-note`} className="input" name="note" maxLength={300} placeholder="Detalles adicionales" defaultValue={transaction?.note ?? ''} /></div>
       <div className="modal-actions">

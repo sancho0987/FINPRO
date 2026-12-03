@@ -7,9 +7,8 @@ const defaults = {
   currency: 'COP', cutoffDay: 1, alertPct: 80, monthlyBudget: 0, antLimit: 30000, categoryBudgets: [],
 };
 
-function isPersonalAnt(row, antLimitCents, cents = row.amount_cents) {
-  return row.type === 'gasto' && (personalCategory(row.personal_category).isAnt
-    || (antLimitCents > 0 && cents < antLimitCents));
+function isPersonalAnt(row) {
+  return row.type === 'gasto' && Boolean(personalCategory(row.personal_category).isAnt);
 }
 
 function personalSummary(period, today, rows, settings) {
@@ -19,7 +18,6 @@ function personalSummary(period, today, rows, settings) {
   const end = today >= period.from && today <= period.to ? today : period.to;
   const start = addDays(end, -13);
   const daily = new Map();
-  const antLimitCents = Math.round(settings.antLimit * 100);
   let spent = 0;
   let income = 0;
   let ant = 0;
@@ -35,7 +33,7 @@ function personalSummary(period, today, rows, settings) {
     } else {
       spent += cents;
       category.spent += cents;
-      if (isPersonalAnt(row, antLimitCents, cents)) {
+      if (isPersonalAnt(row)) {
         ant += cents;
         antCount++;
       }

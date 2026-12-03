@@ -156,7 +156,7 @@ test('shared totals exclude the viewer’s private rows and people without a hom
   const category = 'fb09308f-0c39-42f4-b46d-34f6ca714ea1';
   let inserted;
   const records = {
-    profiles: [{ id: 'account', full_name: 'Cuenta', avatar: {} }],
+    profiles: [{ id: 'account', full_name: 'Cuenta actualizada', avatar: {} }, { id: 'other', full_name: 'Nombre actualizado', avatar: {} }],
     households: [{ id: 'home', name: 'Casa', currency: 'COP', cutoff_day: 1, alert_pct: 80, ant_limit_cents: 500 }],
     categories: [{ id: category, household_id: 'home', name: 'Alimentación' }],
     transactions: [
@@ -164,6 +164,8 @@ test('shared totals exclude the viewer’s private rows and people without a hom
         type: 'gasto', amount_cents: 1000, description: 'Compra familiar', date },
       { id: 'personal', household_id: null, personal_category: 'Personal', created_by: 'account', creator_name: 'Cuenta',
         type: 'gasto', amount_cents: 5000, description: 'Compra privada', date },
+      { id: 'personal-debt', debt_id: 'debt-1', household_id: null, personal_category: 'Personal', created_by: 'account', creator_name: 'Cuenta',
+        type: 'gasto', amount_cents: 30000, description: 'Compra financiada', date },
       { id: 'foreign', household_id: 'foreign-home', category_id: category, created_by: 'other', creator_name: 'Otra persona',
         type: 'gasto', amount_cents: 4000, description: 'Compra de otro hogar', date },
     ],
@@ -185,7 +187,7 @@ test('shared totals exclude the viewer’s private rows and people without a hom
         return {
           select(fields) { selected = fields; return this; },
           eq(key, value) { rows = rows.filter((row) => row[key] === value); return this; },
-          is(key, value) { return this.eq(key, value); },
+          is(key, value) { rows = rows.filter((row) => value === null ? row[key] == null : row[key] === value); return this; },
           or() { return this; },
           in(key, values) { rows = rows.filter((row) => values.includes(row[key])); return this; },
           gte(key, value) { rows = rows.filter((row) => row[key] >= value); return this; },
@@ -217,7 +219,7 @@ test('shared totals exclude the viewer’s private rows and people without a hom
   app.use(errorHandler);
   const client = request(app);
   const shared = await client.get('/transactions').expect(200);
-  assert.deepEqual(shared.body.items.map((row) => [row.id, row.canEdit, row.authorName]), [['shared', false, 'Otra persona']]);
+  assert.deepEqual(shared.body.items.map((row) => [row.id, row.canEdit, row.authorName]), [['shared', false, 'Nombre actualizado']]);
   const summary = await client.get('/reports/summary').query({ year: 2026, month: 10 }).expect(200);
   assert.equal(summary.body.spent, 10);
   assert.equal(summary.body.txCount, 1);
@@ -225,7 +227,7 @@ test('shared totals exclude the viewer’s private rows and people without a hom
   const family = await client.get('/reports/family').query({ year: 2026, month: 10 }).expect(200);
   assert.deepEqual(family.body.movements, [{
     id: 'shared', type: 'gasto', cents: 1000, description: 'Compra familiar', note: '', date,
-    categoryId: category, authorId: 'other', authorName: 'Otra persona', canDelete: false,
+    categoryId: category, authorId: 'other', authorName: 'Nombre actualizado', canDelete: false,
     canEdit: false,
   }]);
   assert.deepEqual(family.body.period, { from: '2026-11-01', to: '2026-11-30', year: 2026, month: 10 });
@@ -241,7 +243,8 @@ test('shared totals exclude the viewer’s private rows and people without a hom
     .query({ year: 2026, month: 10, visibility: 'personal' }).expect(200);
   assert.equal(privateSummary.body.spent, 50);
   assert.equal(privateSummary.body.txCount, 1);
-  assert.equal(privateSummary.body.antTotal, 50);
+  assert.equal(privateSummary.body.antTotal, 0);
+  assert.equal(privateHistory.body.items[0].isAnt, false);
   assert.deepEqual(privateSummary.body.byCategory.map((row) => row.name), ['Personal']);
   const csv = await client.get('/transactions/export.csv').expect(200);
   assert.match(csv.text, /Compra familiar/);

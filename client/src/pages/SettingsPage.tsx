@@ -3,6 +3,7 @@ import { api, ApiError } from '../api';
 import { Icon } from '../components/Icon';
 import { Dialog } from '../components/Dialog';
 import { PersonalFinancePanel } from '../components/PersonalFinancePanel';
+import { BudgetAmountInput, parseBudgetAmount } from '../components/BudgetAmountInput';
 import { useAuth } from '../contexts/AuthContext';
 import { accent } from '../finance';
 import { money, today } from '../lib';
@@ -58,8 +59,8 @@ function HouseholdSettings({ settings, categories, householdId, householdRole, s
     const form = new FormData(event.currentTarget);
     void run(async () => {
       await api.put('/api/settings', { householdName: form.get('householdName'), currency: form.get('currency'), cutoffDay: Number(form.get('cutoffDay')),
-        monthlyBudget: Number(form.get('monthlyBudget')), alertPct: Number(form.get('alertPct')), antLimit: Number(form.get('antLimit')) });
-      await api.put('/api/categories/budgets', { budgets: categories.map(({ id, budget }) => ({ id, budget: Number(budgets[id] ?? budget) })) });
+        monthlyBudget: parseBudgetAmount(form.get('monthlyBudget')), alertPct: Number(form.get('alertPct')), antLimit: Number(form.get('antLimit')) });
+      await api.put('/api/categories/budgets', { budgets: categories.map(({ id, budget }) => ({ id, budget: parseBudgetAmount(budgets[id] ?? budget) })) });
       resetPeriod('shared');
     }, 'Cambios guardados.');
   };
@@ -85,11 +86,11 @@ function HouseholdSettings({ settings, categories, householdId, householdRole, s
           <Setting name="householdName" label="Nombre del hogar" defaultValue={settings.householdName} maxLength={60} disabled={!canEdit} />
           <div className="field"><label htmlFor="household-currency">Moneda</label><select className="select" id="household-currency" name="currency" defaultValue={settings.currency} disabled={!canEdit}>{Object.entries(currencies).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select><span className="hint">Cambiar la moneda solo cambia el símbolo: no convierte tus montos.</span></div>
           <Setting name="cutoffDay" label="Día de corte mensual" type="number" min="1" max="28" step="1" defaultValue={settings.cutoffDay} disabled={!canEdit} hint="Tu mes financiero empieza este día (1 = mes calendario). Útil si cobras el 15 o el 30." />
-          <Setting name="monthlyBudget" label="Presupuesto mensual total" type="number" min="0" step="0.01" defaultValue={settings.monthlyBudget} disabled={!canEdit} hint="Es el límite global del período. Déjalo en 0 para usar la suma de las categorías." />
+          <div className="field"><label htmlFor="setting-monthlyBudget">Presupuesto mensual total</label><BudgetAmountInput id="setting-monthlyBudget" className="input mono" name="monthlyBudget" defaultValue={settings.monthlyBudget} disabled={!canEdit} required /><span className="hint">Es el límite global del período. Déjalo en 0 para usar la suma de las categorías.</span></div>
         </section>
         <section className="panel"><div className="panel-head"><h2>Alertas</h2></div>
           <Setting name="alertPct" label="Avisarme al llegar al (% del presupuesto)" type="number" min="50" max="100" step="1" defaultValue={settings.alertPct} disabled={!canEdit} />
-          <Setting name="antLimit" label="Gasto hormiga: límite por compra" type="number" min="0" step="0.01" defaultValue={settings.antLimit} disabled={!canEdit} hint="Los gastos por debajo de este monto se marcan como “hormiga”. Usa 0 para desactivarlo." />
+          <Setting name="antLimit" label="Gasto hormiga: límite por compra" type="number" min="0" step="0.01" defaultValue={settings.antLimit} disabled={!canEdit} hint="Para gastos por debajo de este monto se sugiere la categoría de gasto hormiga. Usa 0 para desactivar la sugerencia." />
         </section>
       </div>
       <section className="panel mb"><div className="panel-head"><h2>Presupuesto por categoría</h2><div className="actions"><span className="sub hide-mobile">Monto mensual</span>
@@ -97,11 +98,11 @@ function HouseholdSettings({ settings, categories, householdId, householdRole, s
         {!canEdit && <p className="sub">Solo el titular o un administrador puede cambiar la configuración y los presupuestos del hogar.</p>}
         {categories.map((category) => <div className="cat-edit" key={category.id}><span className="tx-ico" style={accent(category.color)}>{category.emoji}</span>
           <div className="nm"><span>{category.name}</span>{category.isAnt && <span className="pill">🐜 hormiga</span>}</div>
-          <input className="input" aria-label={`Presupuesto de ${category.name}`} type="number" min="0" step="0.01" value={budgets[category.id] ?? category.budget} disabled={!canEdit} onChange={(event) => setBudgetEdits({ revision, values: { ...budgets, [category.id]: event.target.value } })} />
+          <BudgetAmountInput className="input" aria-label={`Presupuesto de ${category.name}`} defaultValue={category.budget} disabled={!canEdit} required onChange={(event) => setBudgetEdits({ revision, values: { ...budgets, [category.id]: event.target.value } })} />
           {canEdit && <div className="row-actions"><button type="button" className="btn btn-icon" aria-label={`Editar ${category.name}`} onClick={() => open(() => setEditor(category))}><Icon name="edit" /></button>
             <button type="button" className="btn btn-icon danger" aria-label={`Eliminar ${category.name}`} onClick={() => open(() => { setMove(false); setRemoving(category); })}><Icon name="trash" /></button></div>}
         </div>)}
-        <div className="muted category-total">Total mensual por categorías <b className="mono">{money(categories.reduce((sum, { id, budget }) => sum + Number(budgets[id] ?? budget), 0), settings.currency)}</b></div>
+        <div className="muted category-total">Total mensual por categorías <b className="mono">{money(categories.reduce((sum, { id, budget }) => sum + parseBudgetAmount(budgets[id] ?? budget), 0), settings.currency)}</b></div>
       </section>
       {canEdit && <div className="actions mb"><button className="btn btn-primary" disabled={busy}>Guardar cambios</button></div>}
     </form>
@@ -118,7 +119,7 @@ function HouseholdSettings({ settings, categories, householdId, householdRole, s
     </div></section>}
     {editor && <CategoryEditor category={editor === 'new' ? undefined : editor} error={error} busy={busy} close={() => { setError(''); setEditor(undefined); }}
       save={(form) => run(() => {
-        const input = { name: form.get('name'), emoji: form.get('emoji'), color: form.get('color'), budget: Number(form.get('budget')), isAnt: form.has('isAnt') };
+        const input = { name: form.get('name'), emoji: form.get('emoji'), color: form.get('color'), budget: parseBudgetAmount(form.get('budget')), isAnt: form.has('isAnt') };
         return editor === 'new' ? api.post('/api/categories', input) : api.put(`/api/categories/${editor.id}`, input);
       }, editor === 'new' ? 'Categoría creada' : 'Categoría actualizada', () => setEditor(undefined))} />}
     {removing && <SettingsDialog title={move ? 'Mover movimientos' : 'Eliminar categoría'} error={error} busy={busy} close={() => { setError(''); setRemoving(undefined); }} submit={remove} action={move ? 'Mover y eliminar' : 'Eliminar'}>
@@ -141,7 +142,7 @@ function CategoryEditor({ category, error, busy, close, save }: { category?: Cat
   return <SettingsDialog title={category ? 'Editar categoría' : 'Nueva categoría'} error={error} busy={busy} close={close} action={category ? 'Guardar cambios' : 'Crear categoría'} submit={(event) => { event.preventDefault(); save(new FormData(event.currentTarget)); }}>
     <Setting name="name" label="Nombre" defaultValue={category?.name} maxLength={40} placeholder="Ej: Mascotas" />
     <div className="form-row"><label className="field">Ícono<input className="input" name="emoji" maxLength={12} required value={emoji} onChange={(event) => setEmoji(event.target.value)} /></label>
-      <Setting name="budget" label="Presupuesto mensual" type="number" min="0" step="0.01" defaultValue={category?.budget ?? 0} /></div>
+      <label className="field">Presupuesto mensual<BudgetAmountInput className="input mono" name="budget" defaultValue={category?.budget ?? 0} required /></label></div>
     <div className="emoji-picks">{icons.map((value) => <button key={value} type="button" aria-label={`Usar ${value}`} onClick={() => setEmoji(value)}>{value}</button>)}</div>
     <div className="field category-total"><span className="label">Color</span><div className="swatches">{colors.map((value) => <button type="button" key={value} className={`swatch ${value === color ? 'selected' : ''}`} aria-label={`Usar color ${value}`} aria-pressed={value === color} style={accent(value)} onClick={() => setColor(value)} />)}</div><input type="hidden" name="color" value={color} /></div>
     <label className="check"><input type="checkbox" name="isAnt" defaultChecked={category?.isAnt} /><span>Contar como <b>gasto hormiga</b> (compras pequeñas y frecuentes)</span></label>

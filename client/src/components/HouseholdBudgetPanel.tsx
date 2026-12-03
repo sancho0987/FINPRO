@@ -4,6 +4,7 @@ import { accent, budgetStatus } from '../finance';
 import { money } from '../lib';
 import type { Settings, Summary } from '../types';
 import { Dialog } from './Dialog';
+import { BudgetAmountInput, parseBudgetAmount } from './BudgetAmountInput';
 
 type Props = {
   summary: Summary;
@@ -29,11 +30,11 @@ export function HouseholdBudgetPanel({ summary, settings, canEdit, onSaved }: Pr
     try {
       await api.put('/api/settings', {
         householdName: settings.householdName, currency: settings.currency, cutoffDay: settings.cutoffDay,
-        antLimit: settings.antLimit, monthlyBudget: Number(form.get('monthlyBudget')), alertPct: Number(form.get('alertPct')),
+        antLimit: settings.antLimit, monthlyBudget: parseBudgetAmount(form.get('monthlyBudget')), alertPct: Number(form.get('alertPct')),
       });
       await api.put('/api/categories/budgets', {
         year: summary.period.year, month: summary.period.month,
-        budgets: summary.byCategory.map((category) => ({ id: category.id, budget: Number(form.get(`budget-${category.id}`) ?? category.budget) })),
+        budgets: summary.byCategory.map((category) => ({ id: category.id, budget: parseBudgetAmount(form.get(`budget-${category.id}`) ?? category.budget) })),
       });
       await onSaved();
       setEditing(false);
@@ -64,9 +65,9 @@ export function HouseholdBudgetPanel({ summary, settings, canEdit, onSaved }: Pr
       <form onSubmit={(event) => void save(event)}>
         {error && <p className="form-error" role="alert">{error}</p>}
         <p className="msg">Los presupuestos por categoría se guardan para este período. Los meses nuevos heredarán este plan hasta que definas uno propio.</p>
-        <div className="form-grid"><label className="field">Presupuesto mensual total<input className="input mono" name="monthlyBudget" type="number" min="0" step="0.01" defaultValue={summary.monthlyBudget ?? 0} required /></label>
+        <div className="form-grid"><label className="field">Presupuesto mensual total<BudgetAmountInput className="input mono" name="monthlyBudget" defaultValue={summary.monthlyBudget ?? 0} required /></label>
           <label className="field">Alerta (%)<input className="input mono" name="alertPct" type="number" min="50" max="100" step="1" defaultValue={alert} required /></label></div>
-        <div className="stack">{summary.byCategory.map((category) => <label className="field" key={category.id}>{category.emoji} {category.name}<input className="input mono" name={`budget-${category.id}`} type="number" min="0" step="0.01" defaultValue={category.budget} required /></label>)}</div>
+        <div className="stack">{summary.byCategory.map((category) => <label className="field" key={category.id}>{category.emoji} {category.name}<BudgetAmountInput className="input mono" name={`budget-${category.id}`} defaultValue={category.budget} required /></label>)}</div>
         <div className="actions modal-actions"><button type="button" className="btn btn-ghost" disabled={busy} onClick={() => setEditing(false)}>Cancelar</button><button className="btn btn-primary" disabled={busy}>Guardar presupuesto</button></div>
       </form>
     </Dialog>}

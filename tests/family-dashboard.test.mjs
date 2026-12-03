@@ -62,3 +62,10 @@ test('el gráfico por responsable coincide con las tarjetas aunque otra cuenta r
   assert.deepEqual(assignmentTotals(assignedToChild).get('child-profile'), { spent: 7850, count: 1 });
   assert.deepEqual(chart.members.map(({ name, cents }) => [name, cents]), [['Hijo', 7850]]);
 });
+
+test('el responsable vinculado muestra el nombre actual de la cuenta en filtros y gráficos', () => {
+  const assigned = [{ id: 10, type: 'gasto', cents: 1000, categoryId: food.id, memberId: 'profile', authorName: 'VIVI' }];
+  const people = familyPeople(assigned, [{ id: 'profile', name: 'Sancho', accountName: 'VIVI' }], false);
+  assert.equal(people.get('profile'), 'VIVI');
+  assert.equal(calculateFamily(assigned, people, categories, { byAuthor: false }).members[0].name, 'VIVI');
+});

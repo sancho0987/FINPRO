@@ -56,7 +56,7 @@ test('exporta el corte, filtros, montos exactos y únicamente movimientos del us
   assert.equal(summary.getCell('A6').value, 'COP 90071992547409.93');
   assert.equal(summary.getCell('C6').value, 2.72);
   assert.equal(summary.getCell('E6').value, 'COP 90071992547407.21');
-  assert.equal(summary.getCell('G6').value, 2.72);
+  assert.equal(summary.getCell('G6').value, 0);
   assert.equal(summary.getCell('I6').value, 3);
   assert.equal(details.getCell('A6').value.toISOString().slice(0, 10), '2026-12-14');
   assert.equal(details.getCell('C8').value, '=2+2');

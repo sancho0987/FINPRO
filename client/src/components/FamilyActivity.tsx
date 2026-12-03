@@ -27,7 +27,7 @@ export function FamilyActivity({ movements, range, categories, currency, refresh
   const [error, setError] = useState('');
   useEffect(() => { familyFilters.set(filterKey, { member, category }); }, [filterKey, member, category]);
   const people = familyPeople(movements, members, false);
-  const memberMap = new Map(members.map((entry) => [entry.id, entry.name]));
+  const memberMap = new Map(members.map((entry) => [entry.id, entry.accountName || entry.name]));
   const categoryMap = new Map(categories.map((entry) => [entry.id, entry]));
   for (const movement of movements) {
     const id = movement.categoryId ?? 'uncategorized';

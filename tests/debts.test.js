@@ -118,7 +118,7 @@ test('valida medios y entidades y crea deudas únicamente para gastos personales
   const { body: { items, summary } } = await a.get(debtsUrl).expect(200);
   assert.deepEqual(items.map(({ expenseId }) => expenseId).sort(), registered.sort());
   const { body: { items: transactions } } = await a.get(movementsUrl).expect(200);
-  assert.ok(items.every(({ id, expenseId }) => transactions.find((t) => t.id === expenseId)?.debtId === id));
+  assert.ok(items.every(({ expenseId }) => !transactions.some((t) => t.id === expenseId)));
   assert.ok(items.every((debt) => debt.status === 'pending' && debt.originalAmountCents === 10005 && debt.paidAmountCents === 0));
   assert.equal(summary.totalRemaining, 200.1);
   assert.equal(summary.byEntity.length, 1);
@@ -129,13 +129,13 @@ test('valida medios y entidades y crea deudas únicamente para gastos personales
   assert.equal(filtered.body.items[0].paymentMethod, 'credit_card');
 });
 
-test('registra abonos en centavos, evita sobrepagos concurrentes y mantiene el gasto original en reportes', async () => {
+test('registra abonos sin incluir la deuda en movimientos ni resumen', async () => {
   const { a, movement } = await setup();
   await a.post(movementsUrl).send(movement).expect(201);
   const { body: { items: [debt] } } = await a.get(debtsUrl).expect(200);
   const url = `${debtsUrl}/${debt.id}/payments`;
   const before = (await a.get(reportsUrl).expect(200)).body;
-  assert.equal(before.spent, 100.05);
+  assert.equal(before.spent, 0);
 
   await a.post(url).send({ ...payment, amount: 0 }).expect(400);
   await a.post(url).send({ ...payment, paymentMethod: 'credit' }).expect(400);
@@ -155,7 +155,7 @@ test('registra abonos en centavos, evita sobrepagos concurrentes y mantiene el g
   assert.equal(settled.paidAmountCents, 10005);
   assert.equal(settled.remainingAmountCents, 0);
   assert.deepEqual((await a.get(reportsUrl).expect(200)).body, before);
-  assert.equal((await a.get(movementsUrl).expect(200)).body.total, 1);
+  assert.equal((await a.get(movementsUrl).expect(200)).body.total, 0);
   const { body: { payments } } = await a.get(url).expect(200);
   assert.deepEqual(payments.map(({ amountCents, paymentMethod, note }) => [amountCents, paymentMethod, note]),
     [[7004, 'transfer', 'Saldo'], [3001, 'cash', 'Primer abono']]);

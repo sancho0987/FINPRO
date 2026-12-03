@@ -189,7 +189,7 @@ function ownPrivateTransactions(req, columns) {
   return req.supabase.from('transactions').select(columns).is('household_id', null).eq('created_by', req.user.id);
 }
 
-async function readTransactions(req, { from, to, type, categoryId, memberId, q, minAmount, maxAmount, visibility } = {}, columns = '*') {
+async function readTransactions(req, { from, to, type, categoryId, memberId, q, minAmount, maxAmount, visibility, includeDebt = false } = {}, columns = '*') {
   if (visibility !== 'personal' && !req.householdId) return [];
   const rows = [];
   const pageSize = 1000;
@@ -198,6 +198,7 @@ async function readTransactions(req, { from, to, type, categoryId, memberId, q, 
       ? ownPrivateTransactions(req, columns)
       : req.supabase.from('transactions').select(columns).eq('household_id', req.householdId))
       .order('date', { ascending: true }).order('id', { ascending: true }).range(offset, offset + pageSize - 1);
+    if (visibility === 'personal' && !includeDebt) query = query.is('debt_id', null);
     if (from) query = query.gte('date', from);
     if (to) query = query.lte('date', to);
     if (type) query = query.eq('type', type);
@@ -229,6 +230,17 @@ async function relatedRows(req, table, columns, ids) {
   return rows;
 }
 
+async function currentAuthorNames(req, rows) {
+  const ids = [...new Set(rows.map((row) => row.created_by).filter(Boolean))];
+  const names = new Map();
+  for (let i = 0; i < ids.length; i += 100) {
+    const profiles = check(await req.supabase.from('profiles').select('id,full_name').in('id', ids.slice(i, i + 100)),
+      'No se pudieron cargar los nombres de los autores.');
+    for (const profile of profiles) if (profile.full_name?.trim()) names.set(profile.id, profile.full_name);
+  }
+  return names;
+}
+
 function sortTransactions(rows, sort, dir) {
   const sign = dir === 'asc' ? 1 : -1;
   return rows.sort((a, b) => {
@@ -248,13 +260,14 @@ function isMissingMonthlyBudgetColumn(error) {
   return (error?.code === '42703' || error?.code === 'PGRST204') && /monthly_budget_cents/i.test(error?.message || '');
 }
 
-async function decorateTransactions(req, rows, antLimit) {
+async function decorateTransactions(req, rows) {
   const categoryIds = [...new Set(rows.map((r) => r.category_id).filter(Boolean))];
   const memberIds = [...new Set(rows.map((r) => r.family_member_id).filter(Boolean))];
   const [catRows, memberRows] = await Promise.all([
     relatedRows(req, 'categories', 'id,name,emoji,color,is_ant', categoryIds),
-    relatedRows(req, 'family_members', 'id,name,emoji,color,avatar', memberIds),
+    relatedRows(req, 'family_members', 'id,name,emoji,color,avatar,account_id', memberIds),
   ]);
+  const authorNames = await currentAuthorNames(req, [...rows, ...memberRows.map((member) => ({ created_by: member.account_id }))]);
   const cats = new Map(catRows.map((c) => [c.id, c]));
   const members = new Map(memberRows.map((m) => [m.id, m]));
   return rows.map((t) => {
@@ -270,12 +283,12 @@ async function decorateTransactions(req, rows, antLimit) {
       ...(personal ? { paymentMethod: t.payment_method ?? null, paymentEntity: t.payment_entity ?? null,
         debtPaymentDay: t.debt_payment_day ?? null, debtId: t.debt_id ?? null,
         installmentCount: t.installment_count ?? 1, firstInstallmentDueOn: t.first_installment_due_on ?? null } : {}),
-      authorId: t.created_by, authorName: t.creator_name,
+      authorId: t.created_by, authorName: authorNames.get(t.created_by) || t.creator_name,
       canEdit: t.created_by === req.user.id || (!personal && canManage(req)),
       category: c ? { id: c.id, name: c.name, emoji: c.emoji, color: c.color } : null,
-      member: m ? { id: m.id, name: m.name, emoji: m.emoji, color: m.color, avatar: m.avatar || {} } : null,
-      isAnt: personal ? isPersonalAnt(t, antLimit, transactionCents(t))
-        : t.type === 'gasto' && (!!c?.is_ant || (antLimit > 0 && transactionCents(t) < antLimit)),
+      member: m ? { id: m.id, name: authorNames.get(m.account_id) || m.name, emoji: m.emoji, color: m.color, avatar: m.avatar || {} } : null,
+      isAnt: personal ? isPersonalAnt(t)
+        : t.type === 'gasto' && !!c?.is_ant,
       createdAt: t.created_at, updatedAt: t.updated_at,
     };
   });
@@ -602,7 +615,7 @@ async function summary(req, period) {
         unassignedCents += t.amount_cents;
         unassignedCount++;
       }
-      if (c?.isAnt || (cfg.ant_limit_cents > 0 && t.amount_cents < cfg.ant_limit_cents)) {
+      if (c?.isAnt) {
         antCents += t.amount_cents;
         antCount++;
       }
@@ -1147,9 +1160,10 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     const rows = await readTransactions(req, { from: period.from, to: period.to, visibility: 'shared' },
       'id,type,amount_cents,description,note,date,category_id,family_member_id,created_by,creator_name');
     const settlement = await householdSettlement(req, rows);
+    const authorNames = await currentAuthorNames(req, rows);
     res.json({ period, settlement, movements: rows.map((row) => ({
       id: row.id, type: row.type, cents: row.amount_cents, description: row.description, note: row.note || '', date: row.date,
-      categoryId: row.category_id, memberId: row.family_member_id, authorId: row.created_by, authorName: row.creator_name,
+      categoryId: row.category_id, memberId: row.family_member_id, authorId: row.created_by, authorName: authorNames.get(row.created_by) || row.creator_name,
       canEdit: row.created_by === req.user.id || canManage(req),
       canDelete: row.type === 'gasto' && (row.created_by === req.user.id || canManage(req)),
     })) });
@@ -1177,7 +1191,7 @@ function makeRouterHandlers(router, { createSessionClient = createSupabase } = {
     const cfg = personal ? await personalSettings(req) : settingsDto(await settingsRow(req));
     const [categories, members, rows, user] = await Promise.all([
       personal ? [] : categoriesFor(req, currentPeriod(cfg.cutoffDay).from), personal ? [] : membersFor(req),
-      readTransactions(req, { visibility }), authMe(req),
+      readTransactions(req, { visibility, includeDebt: true }), authMe(req),
     ]);
     const decorated = await decorateTransactions(req, rows, toCents(cfg.antLimit));
     res.attachment(personal ? 'finpro-datos-personales.json' : 'finpro-datos-hogar.json');

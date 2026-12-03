@@ -12,7 +12,7 @@ const SELECT = `
   LEFT JOIN members m ON m.id = t.member_id
   LEFT JOIN debts d ON d.expense_id = t.id AND d.user_id = t.user_id`;
 
-const toDto = (r, antLimitCents = 0) => ({
+const toDto = (r) => ({
   id: r.id,
   type: r.type,
   amount: fromCents(r.amount_cents),
@@ -44,7 +44,7 @@ const toDto = (r, antLimitCents = 0) => ({
         })(),
       }
     : null,
-  isAnt: r.type === 'gasto' && (!!r.category_is_ant || (antLimitCents > 0 && r.amount_cents < antLimitCents)),
+  isAnt: r.type === 'gasto' && !!r.category_is_ant,
   createdAt: r.created_at,
   updatedAt: r.updated_at,
 });
@@ -56,6 +56,7 @@ function find(userId, id, antLimitCents = 0) {
 
 function buildWhere(userId, f) {
   const where = ['t.user_id = ?'];
+  if (!f.includeDebt) where.push("NOT (t.type = 'gasto' AND COALESCE(t.payment_method, '') IN ('credit', 'credit_card'))");
   const params = [userId];
   if (f.from) {
     where.push('t.date >= ?');
@@ -131,7 +132,7 @@ function listAll(userId, f, antLimitCents = 0) {
   return readAll(userId, f, SELECT).map((r) => toDto(r, antLimitCents));
 }
 
-function listForReport(userId, filters, antLimitCents) {
+function listForReport(userId, filters) {
   const select = `SELECT t.type, CAST(t.amount_cents AS TEXT) AS export_cents, t.date, t.description, t.note,
     t.category_id, c.name AS category_name, c.is_ant, m.name AS member_name
     FROM transactions t JOIN categories c ON c.id = t.category_id LEFT JOIN members m ON m.id = t.member_id`;
@@ -142,7 +143,7 @@ function listForReport(userId, filters, antLimitCents) {
         type: row.type, date: row.date, description: row.description, note: row.note, cents,
         categoryId: row.category_id, category: { name: row.category_name },
         member: row.member_name ? { name: row.member_name } : null,
-        isAnt: row.type === 'gasto' && (Boolean(row.is_ant) || cents < antLimitCents),
+        isAnt: row.type === 'gasto' && Boolean(row.is_ant),
       };
     });
 }

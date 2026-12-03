@@ -1,7 +1,7 @@
 const memberKey = (movement, byAuthor) => (byAuthor ? movement.authorId : movement.memberId) ?? 'unassigned';
 
 export function familyPeople(movements, members, byAuthor) {
-  const people = new Map(members.map(({ id, name }) => [id, name]));
+  const people = new Map(members.map(({ id, name, accountName }) => [id, accountName || name]));
   for (const movement of movements) {
     const key = memberKey(movement, byAuthor);
     if (!people.has(key)) {

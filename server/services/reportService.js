@@ -8,14 +8,13 @@ function summary(userId, { year, month, today }) {
   const db = getDb();
   const cfg = settingsModel.get(userId);
   const p = getPeriod(year, month, cfg.cutoffDay);
-  const antLimit = toCents(cfg.antLimit);
 
   const totals = db
     .prepare(
       `SELECT COUNT(*) AS n,
               COALESCE(SUM(CASE WHEN type='gasto'   THEN amount_cents END),0) AS spent,
               COALESCE(SUM(CASE WHEN type='ingreso' THEN amount_cents END),0) AS income
-       FROM transactions WHERE user_id = ? AND date BETWEEN ? AND ?`
+       FROM transactions WHERE user_id = ? AND date BETWEEN ? AND ? AND NOT (type = 'gasto' AND COALESCE(payment_method, '') IN ('credit', 'credit_card'))`
     )
     .get(userId, p.from, p.to);
 
@@ -32,7 +31,7 @@ function summary(userId, { year, month, today }) {
               COALESCE(SUM(CASE WHEN t.type='ingreso' THEN t.amount_cents END),0) AS income,
               COUNT(t.id) AS n
        FROM categories c
-       LEFT JOIN transactions t ON t.category_id = c.id AND t.user_id = c.user_id AND t.date BETWEEN ? AND ?
+       LEFT JOIN transactions t ON t.category_id = c.id AND t.user_id = c.user_id AND t.date BETWEEN ? AND ? AND NOT (t.type = 'gasto' AND COALESCE(t.payment_method, '') IN ('credit', 'credit_card'))
        WHERE c.user_id = ? GROUP BY c.id ORDER BY c.sort_order, c.id`
     )
     .all(p.from, p.to, userId)
@@ -54,7 +53,7 @@ function summary(userId, { year, month, today }) {
               COALESCE(SUM(CASE WHEN t.type='gasto' THEN t.amount_cents END),0) AS spent,
               COALESCE(SUM(CASE WHEN t.type='gasto' THEN 1 END),0) AS n
        FROM members m
-       LEFT JOIN transactions t ON t.member_id = m.id AND t.user_id = m.user_id AND t.date BETWEEN ? AND ?
+       LEFT JOIN transactions t ON t.member_id = m.id AND t.user_id = m.user_id AND t.date BETWEEN ? AND ? AND NOT (t.type = 'gasto' AND COALESCE(t.payment_method, '') IN ('credit', 'credit_card'))
        WHERE m.user_id = ? GROUP BY m.id ORDER BY m.id`
     )
     .all(p.from, p.to, userId)
@@ -78,16 +77,16 @@ function summary(userId, { year, month, today }) {
   const unassigned = db
     .prepare(
       `SELECT COALESCE(SUM(amount_cents),0) s, COUNT(*) n FROM transactions
-       WHERE user_id = ? AND member_id IS NULL AND type='gasto' AND date BETWEEN ? AND ?`
+       WHERE user_id = ? AND member_id IS NULL AND type='gasto' AND date BETWEEN ? AND ? AND COALESCE(payment_method, '') NOT IN ('credit', 'credit_card')`
     )
     .get(userId, p.from, p.to);
 
   const ant = db
     .prepare(
       `SELECT COALESCE(SUM(t.amount_cents),0) s, COUNT(*) n FROM transactions t JOIN categories c ON c.id = t.category_id
-       WHERE t.user_id = ? AND t.type='gasto' AND t.date BETWEEN ? AND ? AND (c.is_ant = 1 OR (? > 0 AND t.amount_cents < ?))`
+       WHERE t.user_id = ? AND t.type='gasto' AND t.date BETWEEN ? AND ? AND COALESCE(t.payment_method, '') NOT IN ('credit', 'credit_card') AND c.is_ant = 1`
     )
-    .get(userId, p.from, p.to, antLimit, antLimit);
+    .get(userId, p.from, p.to);
 
   // Serie diaria: 14 días que terminan hoy (si hoy cae en el período) o en el último día del período
   const t = today || todayStr();
@@ -97,7 +96,7 @@ function summary(userId, { year, month, today }) {
   const dailyRows = db
     .prepare(
       `SELECT date, SUM(amount_cents) s FROM transactions
-       WHERE user_id = ? AND type='gasto' AND date BETWEEN ? AND ? GROUP BY date`
+       WHERE user_id = ? AND type='gasto' AND date BETWEEN ? AND ? AND COALESCE(payment_method, '') NOT IN ('credit', 'credit_card') GROUP BY date`
     )
     .all(userId, start, end);
   const map = new Map(dailyRows.map((r) => [r.date, r.s]));
@@ -134,7 +133,7 @@ function monthly(userId, { year, month, months }) {
   const stmt = db.prepare(
     `SELECT COALESCE(SUM(CASE WHEN type='gasto' THEN amount_cents END),0) AS spent,
             COALESCE(SUM(CASE WHEN type='ingreso' THEN amount_cents END),0) AS income
-     FROM transactions WHERE user_id = ? AND date BETWEEN ? AND ?`
+     FROM transactions WHERE user_id = ? AND date BETWEEN ? AND ? AND NOT (type = 'gasto' AND COALESCE(payment_method, '') IN ('credit', 'credit_card'))`
   );
   const out = [];
   for (let i = months - 1; i >= 0; i--) {

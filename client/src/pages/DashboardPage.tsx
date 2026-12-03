@@ -88,7 +88,7 @@ export function DashboardPage() {
         <div className="budget-track" role="img" aria-label={`Gastos del período por categoría; ${used}% del presupuesto utilizado`}>
           {spent.map((category) => <span key={category.name} style={{ ...accent(category.color), width: `${category.spent / denominator * 100}%` }} title={`${category.name}: ${amount(category.spent)}`} />)}
         </div>
-      </div><div className="bar-legend">{spent.slice(0, 5).map((category) => <span key={category.name}><i style={accent(category.color)} />{category.name} {Math.round(category.spent / data.spent * 100)}%</span>)}</div></div>
+      </div><div className="bar-legend"><span>Distribución de los gastos:</span>{spent.slice(0, 5).map((category) => <span key={category.name}><i style={accent(category.color)} />{category.name} {Math.round(category.spent / data.spent * 100)}%</span>)}</div></div>
       : !data.spent && <p className="hero-empty">Sin gastos en este período.</p>}
     </section>
     <div className="grid-2 wide-left">

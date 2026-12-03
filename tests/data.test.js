@@ -13,6 +13,21 @@ async function setup() {
 }
 
 describe('Movimientos (CRUD)', () => {
+  test('el resumen de gastos hormiga solo cuenta la categoría guardada', async () => {
+    const { a, cat } = await setup();
+    const hormiga = await categoryId(a, 'Gastos Hormiga');
+    const normal = await a.post('/api/transactions').send(tx({ categoryId: cat, amount: 12000 })).expect(201);
+    const ant = await a.post('/api/transactions').send(tx({ categoryId: hormiga, amount: 40000 })).expect(201);
+    assert.equal(normal.body.transaction.isAnt, false);
+    assert.equal(ant.body.transaction.isAnt, true);
+    let summary = (await a.get('/api/reports/summary?year=2026&month=9')).body;
+    assert.equal(summary.antTotal, 40000);
+    assert.equal(summary.antCount, 1);
+    await a.put(`/api/transactions/${ant.body.transaction.id}`).send(tx({ categoryId: cat, amount: 40000 })).expect(200);
+    summary = (await a.get('/api/reports/summary?year=2026&month=9')).body;
+    assert.equal(summary.antTotal, 0);
+    assert.equal(summary.antCount, 0);
+  });
   test('crear, consultar, actualizar y eliminar', async () => {
     const { a, cat, member } = await setup();
     const created = await a.post('/api/transactions').send(tx({ categoryId: cat, memberId: member.id, amount: 45000.5, description: 'Mercado' }));

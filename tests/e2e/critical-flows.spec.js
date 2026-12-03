@@ -30,25 +30,184 @@ async function register(page, testInfo) {
   await page.getByLabel('Nombre', { exact: true }).fill('Usuario E2E');
   await page.getByLabel('Correo electrónico', { exact: true }).fill(email);
   await page.getByLabel('Contraseña', { exact: true }).fill(password);
-  await page.getByLabel('Confirmar contraseña').fill(password);
+  await page.getByLabel('Confirmar contraseña', { exact: true }).fill(password);
   await page.getByRole('button', { name: 'Crear cuenta' }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.locator('#view h1')).toHaveText('Resumen');
   return email;
 }
 
+test('el responsable familiar muestra el avatar de su cuenta vinculada', async ({ page }, testInfo) => {
+  await register(page, testInfo);
+  const homeId = 'household-test';
+  await page.route('**/api/bootstrap', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    const member = (id, name, accountId, avatar) => ({ id, name, accountName: name, accountId, avatar: { character: avatar }, role: 'Integrante', emoji: '👤', color: '#4fd1a5', assignable: true });
+    await route.fulfill({ response, json: { ...data, sharedHouseholds: true, householdId: homeId, householdRole: 'owner',
+      user: { ...data.user, avatar: { character: 'kiwi' } },
+      members: [member('own', 'Mi cuenta', data.user.id, 'luna'), member('other', 'Otra cuenta', 'other-account', 'luna'), member('unlinked', 'Sin cuenta', null, 'luna')] } });
+  });
+  await page.route('**/api/household', (route) => route.fulfill({ json: { id: homeId, members: [
+    { id: 'other-account', name: 'Otra cuenta', avatar: { character: 'zuri' }, active: true, role: 'member' },
+  ] } }));
+  await page.goto('/gastos?visibility=shared');
+  await page.getByRole('button', { name: 'Nuevo movimiento', exact: true }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Nuevo movimiento' });
+  const portrait = dialog.locator('.tx-member-preview image');
+  await expect(portrait).toHaveAttribute('href', '/images/avatars/finpro-animal-01.png');
+  await dialog.getByLabel('Miembro').selectOption('other');
+  await expect(portrait).toHaveAttribute('href', '/images/avatars/finpro-misc-04.png');
+  await dialog.getByLabel('Miembro').selectOption('unlinked');
+  await expect(portrait).toHaveAttribute('href', '/images/avatars/finpro-samples.png');
+  await dialog.getByLabel('Miembro').selectOption('own');
+  await expect(portrait).toHaveAttribute('href', '/images/avatars/finpro-animal-01.png');
+});
+
+test('las cuotas disponibles dependen del medio de pago en ambos formularios', async ({ page }, testInfo) => {
+  await register(page, testInfo);
+  await page.goto('/deudas');
+  await page.getByRole('button', { name: 'Nueva deuda manual' }).click();
+  const manual = page.getByRole('dialog', { name: 'Nueva deuda manual' });
+  const manualCount = manual.getByLabel('Número de cuotas');
+  await expect(manualCount.locator('option')).toHaveCount(48);
+  await manualCount.selectOption('48');
+  await manual.getByLabel('Medio de pago').selectOption('credit_card');
+  await expect(manualCount.locator('option')).toHaveCount(36);
+  await expect(manualCount).toHaveValue('36');
+  await manual.getByRole('button', { name: 'Cerrar' }).click();
+  await page.getByRole('button', { name: 'Nuevo movimiento', exact: true }).first().click();
+  const movement = page.getByRole('dialog', { name: 'Nuevo movimiento' });
+  await expect(movement.getByLabel('Categoría familiar')).toBeVisible();
+  await movement.getByLabel('Medio de pago').selectOption('credit_card');
+  await expect(movement.getByLabel('Categoría familiar')).toHaveCount(0);
+  const movementCount = movement.getByLabel('Número de cuotas');
+  await expect(movementCount.locator('option')).toHaveCount(36);
+  await movement.getByLabel('Medio de pago').selectOption('credit');
+  await expect(movement.getByLabel('Categoría familiar')).toHaveCount(0);
+  await expect(movementCount.locator('option')).toHaveCount(48);
+  await movementCount.selectOption('48');
+  await movement.getByLabel('Medio de pago').selectOption('credit_card');
+  await expect(movementCount).toHaveValue('36');
+  await movement.getByLabel('Medio de pago').selectOption('cash');
+  await expect(movement.getByLabel('Categoría familiar')).toBeVisible();
+});
+
+test('formatea montos y guarda valores exactos en gastos e ingresos', async ({ page }, testInfo) => {
+  await register(page, testInfo);
+  await page.goto('/gastos');
+  for (const [kind, description] of [['Gasto', 'Gasto con separadores'], ['Ingreso', 'Ingreso con separadores']]) {
+    await page.getByRole('button', { name: 'Nuevo movimiento', exact: true }).first().click();
+    const dialog = page.getByRole('dialog', { name: 'Nuevo movimiento' });
+    await dialog.getByLabel(kind, { exact: true }).check();
+    const amount = dialog.getByLabel('Monto', { exact: true });
+    await amount.pressSequentially('1234567');
+    await expect(amount).toHaveValue('1.234.567');
+    await amount.pressSequentially(',89');
+    await expect(amount).toHaveValue('1.234.567,89');
+    await dialog.getByLabel('Descripción').fill(description);
+    const request = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/api/transactions'));
+    await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+    expect((await request).postDataJSON().amount).toBe(1234567.89);
+    await expect(dialog).toBeHidden();
+    await page.getByRole('button', { name: `Editar ${description}`, exact: true }).click();
+    await expect(page.getByRole('dialog', { name: 'Editar movimiento' }).getByLabel('Monto', { exact: true })).toHaveValue('1.234.567,89');
+    await page.getByRole('dialog', { name: 'Editar movimiento' }).getByRole('button', { name: 'Cerrar' }).click();
+  }
+});
+
+test('asigna gastos hormiga según el límite personal configurado', async ({ page }, testInfo) => {
+  await register(page, testInfo);
+  await page.route('**/api/bootstrap', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, sharedHouseholds: true, householdId: null } });
+  });
+  let limit = 15000;
+  await page.route('**/api/personal-finance', (route) => route.fulfill({ json: { settings: { antLimit: limit } } }));
+  await page.goto('/gastos');
+  await page.getByRole('button', { name: 'Nuevo movimiento', exact: true }).first().click();
+  let dialog = page.getByRole('dialog', { name: 'Nuevo movimiento' });
+  let category = dialog.getByLabel('Categoría personal');
+  await dialog.getByLabel('Monto', { exact: true }).fill('14999');
+  await expect(category).toHaveValue('Gastos Hormiga');
+  await expect(dialog.getByText('Sugerida por el límite de gasto hormiga. Puedes cambiarla.')).toBeVisible();
+  await dialog.getByLabel('Monto', { exact: true }).fill('15000');
+  await expect(category).toHaveValue('');
+  await dialog.getByLabel('Monto', { exact: true }).fill('15001');
+  await expect(category).toHaveValue('');
+  await dialog.getByLabel('Monto', { exact: true }).fill('14999');
+  await dialog.getByLabel('Ingreso', { exact: true }).check();
+  await expect(category).toHaveValue('Ingresos');
+  await dialog.getByLabel('Gasto', { exact: true }).check();
+  await dialog.getByLabel('Medio de pago').selectOption('credit');
+  await expect(category).toHaveCount(0);
+  await dialog.getByLabel('Medio de pago').selectOption('cash');
+  await category.selectOption('Alimentación');
+  await dialog.getByLabel('Monto', { exact: true }).fill('12000');
+  await expect(category).toHaveValue('Alimentación');
+  await dialog.getByLabel('Descripción').fill('Café de prueba');
+  await page.route('**/api/transactions', (route) => route.request().method() === 'POST'
+    ? route.fulfill({ status: 201, json: { ok: true } }) : route.continue());
+  const request = page.waitForRequest((req) => req.method() === 'POST' && req.url().endsWith('/api/transactions'));
+  await dialog.getByRole('button', { name: 'Guardar', exact: true }).click();
+  expect((await request).postDataJSON().personalCategory).toBe('Alimentación');
+  await expect(dialog).toBeHidden();
+
+  limit = 0;
+  await page.getByRole('button', { name: 'Nuevo movimiento', exact: true }).first().click();
+  dialog = page.getByRole('dialog', { name: 'Nuevo movimiento' });
+  category = dialog.getByLabel('Categoría personal');
+  await dialog.getByLabel('Monto', { exact: true }).fill('1000');
+  await expect(category).toBeEnabled();
+  await expect(category).toHaveValue('');
+});
+
+test('formatea y guarda el presupuesto personal y sus categorías', async ({ page }, testInfo) => {
+  await register(page, testInfo);
+  await page.route('**/api/bootstrap', async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    await route.fulfill({ response, json: { ...data, sharedHouseholds: true, householdId: null } });
+  });
+  let settings = { monthlyBudget: 0, antLimit: 15000, categoryBudgets: [] };
+  await page.route('**/api/personal-finance', async (route) => {
+    if (route.request().method() === 'PUT') settings = { ...settings, ...route.request().postDataJSON() };
+    await route.fulfill({ json: { settings } });
+  });
+  await page.route('**/api/transactions/personal-categories', (route) => route.fulfill({ json: { categories: [] } }));
+  await page.goto('/config');
+  await page.getByRole('button', { name: 'Editar presupuesto personal' }).click();
+  let dialog = page.getByRole('dialog', { name: 'Presupuesto personal' });
+  await expect(dialog.getByLabel('Límite por gasto hormiga (COP)')).toHaveValue('15.000');
+  await dialog.getByLabel('Presupuesto mensual (COP)').fill('1234567,89');
+  await expect(dialog.getByLabel('Presupuesto mensual (COP)')).toHaveValue('1.234.567,89');
+  await dialog.getByLabel('🍽️ Alimentación').fill('250000');
+  await expect(dialog.getByLabel('🍽️ Alimentación')).toHaveValue('250.000');
+  await dialog.getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect(dialog).toBeHidden();
+  expect(settings.monthlyBudget).toBe(1234567.89);
+  expect(settings.categoryBudgets).toContainEqual({ name: 'Alimentación', budget: 250000 });
+  await page.getByRole('button', { name: 'Editar presupuesto personal' }).click();
+  dialog = page.getByRole('dialog', { name: 'Presupuesto personal' });
+  await expect(dialog.getByLabel('Presupuesto mensual (COP)')).toHaveValue('1.234.567,89');
+});
+
 test('registro, presupuesto y movimientos funcionan en React', async ({ page }, testInfo) => {
   await register(page, testInfo);
   await page.goto('/config');
   await expect(page.locator('#view h1')).toHaveText('Configuración');
   await page.getByLabel('Presupuesto mensual total').fill('500000');
+  await expect(page.getByLabel('Presupuesto mensual total')).toHaveValue('500.000');
+  const budgetRequest = page.waitForRequest((request) => request.method() === 'PUT' && request.url().endsWith('/api/settings'));
   await page.getByRole('button', { name: 'Guardar cambios' }).click();
+  expect((await budgetRequest).postDataJSON().monthlyBudget).toBe(500000);
   await expect(page.getByText('Cambios guardados.')).toBeVisible();
 
   await page.goto('/gastos');
   await page.getByRole('main').getByRole('button', { name: 'Nuevo movimiento' }).first().click();
   const movement = page.getByRole('dialog', { name: 'Nuevo movimiento' });
-  await movement.getByLabel('Monto').fill('25000');
+  await movement.getByLabel('Monto').fill('35000');
   await movement.getByLabel('Descripción').fill('Mercado E2E');
   await movement.getByRole('combobox', { name: 'Categoría familiar', exact: true }).selectOption({ index: 1 });
   await movement.getByRole('button', { name: 'Guardar', exact: true }).click();
@@ -154,7 +313,7 @@ test('las fechas configuradas se completan en deuda manual y nuevo movimiento', 
   await expect(manual.getByLabel('Día de pago de esta deuda')).toHaveValue('');
   await manual.getByLabel('Entidad', { exact: true }).fill('Addi');
   await manual.getByLabel('Descripción').fill('Deuda Addi con fecha automática');
-  await manual.getByLabel('Número de cuotas').fill('3');
+  await manual.getByLabel('Número de cuotas').selectOption('3');
   await manual.getByLabel('Monto original').fill('300000');
   await manual.getByRole('button', { name: 'Guardar deuda' }).click();
   await page.getByRole('button', { name: 'Abrir historial de Addi', exact: true }).click();
@@ -293,11 +452,13 @@ test('una compra a crédito se puede abonar, saldar y revertir desde Deudas', as
   await method.selectOption('credit_card');
   await expect(movement.getByLabel('Entidad')).toHaveValue('');
   await movement.getByLabel('Entidad').fill('Mi tarjeta');
-  await movement.getByLabel('Monto', { exact: true }).fill('100.05');
+  await movement.getByLabel('Monto', { exact: true }).fill('100,05');
   await movement.getByLabel('Descripción').fill('Compra E2E a crédito');
   await movement.getByRole('button', { name: 'Guardar', exact: true }).click();
   await expect(movement).toBeHidden();
-  await expect(page.getByText('Tarjeta de crédito · Mi tarjeta')).toBeVisible();
+  await expect(page.getByText('Compra E2E a crédito')).toHaveCount(0);
+  await page.goto('/dashboard');
+  await expect(page.getByText('Compra E2E a crédito')).toHaveCount(0);
 
   await page.getByRole('link', { name: 'Deudas', exact: true }).click();
   await page.getByRole('button', { name: 'Abrir historial de Mi tarjeta', exact: true }).click();

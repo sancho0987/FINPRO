@@ -41,7 +41,7 @@ exports.exportJson = (req, res) => {
     settings: cfg,
     categories: categories.list(uid),
     members: members.list(uid),
-    transactions: transactions.listAll(uid, {}, 0).map((t) => ({
+    transactions: transactions.listAll(uid, { includeDebt: true }, 0).map((t) => ({
       id: t.id,
       type: t.type,
       amount: t.amount,

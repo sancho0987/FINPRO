@@ -448,6 +448,8 @@ test('Supabase guarda ingresos personales sin columnas exclusivas de gastos', as
           }
           case 'personal_finance_settings':
             return { select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null }) }) }) };
+          case 'profiles':
+            return { select: () => ({ in: async () => ({ data: [{ id: 'propietario', full_name: 'Nombre actualizado' }] }) }) };
           default:
             assert.fail('Tabla inesperada: ' + table);
         }

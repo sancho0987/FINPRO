@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { Dialog } from '../components/Dialog';
+import { InstallmentSelect } from '../components/InstallmentSelect';
 import { Icon } from '../components/Icon';
 import { debtMethods, debtPaymentMethods, paymentEntityOptions, PaymentEntityField, paymentLabels, usePaymentEntities, usePaymentSchedules } from '../components/PaymentDetails';
 import { useAuth } from '../contexts/AuthContext';
@@ -304,7 +305,7 @@ function DebtDialog({ action, currency, onClose, onSaved }: { action: Exclude<Ac
     {action.mode === 'create' && <form onSubmit={submit}>
       <label className="field">Descripción<input className="input" name="description" required maxLength={120} /></label>
       <div className="form-row">
-        <label className="field">Medio de pago<select className="select" name="paymentMethod" value={manualPaymentMethod} onChange={(event) => setManualPaymentMethod(event.target.value as PaymentSchedule['paymentMethod'])}>
+        <label className="field">Medio de pago<select className="select" name="paymentMethod" value={manualPaymentMethod} onChange={(event) => { const method = event.target.value as PaymentSchedule['paymentMethod']; setManualPaymentMethod(method); setManualInstallmentCount((current) => Math.min(current, method === 'credit_card' ? 36 : 48)); }}>
           {debtMethods.map((method) => <option key={method} value={method}>{paymentLabels[method]}</option>)}
         </select></label>
         <PaymentEntityField entities={entities} value={manualEntity} onChange={setManualEntity} paymentMethod={manualPaymentMethod} />
@@ -314,7 +315,7 @@ function DebtDialog({ action, currency, onClose, onSaved }: { action: Exclude<Ac
         <label className="field">Día de pago<input className="input" type="number" min="1" max="31" inputMode="numeric" placeholder="Ej. 5" value={manualPaymentDay} onChange={(event) => setManualPaymentDay(event.target.value === '' ? '' : Number(event.target.value))} /></label></div><p className="hint">Al guardar ambos días, quedarán como predeterminados para esta tarjeta.</p></>}
       {manualFirstDueOn && <div className="payment-cycle-summary"><span>{manualSchedule ? `Según la configuración de ${manualSchedule.entityName}` : 'Calendario de esta deuda'}</span>{manualPaymentMethod === 'credit_card' && manualCutoffDay !== '' ? <><strong>Corte día {manualCutoffDay} · Pago día {manualPaymentDay}</strong><p>Este gasto cierra el {dateLabel(cardPaymentDate(manualOccurredOn, manualCutoffDay, manualPaymentDay as number).cutoffDate)} y su primer pago es el {dateLabel(manualFirstDueOn)}.</p></> : <><strong>Primer pago: {dateLabel(manualFirstDueOn)}</strong><p>El día {manualPaymentDay} será el mismo para cada cuota.</p></>}</div>}
       {manualPaymentMethod === 'credit_card' && !manualSchedule && <p className="hint">Si no indicas ambos días, puedes continuar sin guardar una configuración.</p>}
-      <label className="field">Número de cuotas<input className="input" name="installmentCount" type="number" min="1" max="360" step="1" inputMode="numeric" value={manualInstallmentCount} onChange={(event) => setManualInstallmentCount(Math.max(1, Number(event.target.value) || 1))} required /></label>
+      <InstallmentSelect method={manualPaymentMethod} value={manualInstallmentCount} onChange={setManualInstallmentCount} />
       {manualInstallmentCount > 1 && (manualPaymentDay === '' || (manualPaymentMethod === 'credit_card' && manualCutoffDay === '')) && <label className="field">Fecha del primer pago<input className="input" name="firstInstallmentDueOn" type="date" min="1990-01-01" max="2100-12-31" value={manualFirstDueOn} onChange={(event) => setManualFirstDueOn(event.target.value)} required /><span className="hint">Necesaria mientras no definas un día de pago.</span></label>}
       <div className="form-row">
         <label className="field">Monto original<input className="input mono" name="amount" type="number" inputMode="decimal" min="0.01" step="0.01" required /></label>
