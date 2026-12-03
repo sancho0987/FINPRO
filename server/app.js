@@ -56,6 +56,14 @@ function createApp() {
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.sendFile(path.join(config.clientDistDir, 'oauth-callback.html'));
   });
+  // Se usa desde los correos de Auth, que se abren fuera del origen de FINPRO.
+  // Limitamos la excepción de CORP a este único recurso público de marca.
+  app.get('/finpro-logo.png', (_req, res, next) => {
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.sendFile(path.join(config.clientDistDir, 'finpro-logo.png'), (error) => {
+      if (error) next(error);
+    });
+  });
 
   app.use(express.static(config.clientDistDir, { index: false, maxAge: config.isProd ? '1h' : 0 }));
   app.use((req, res, next) => {

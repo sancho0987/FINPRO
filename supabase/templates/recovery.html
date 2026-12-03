@@ -1,53 +1,49 @@
 <!doctype html>
-<html lang="es">
+<html lang="es" xmlns="http://www.w3.org/1999/xhtml">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge" />
     <title>Restablece tu contraseña de FINPRO</title>
   </head>
-  <body style="margin: 0; background-color: #f0f6f4; color: #172923; font-family: Arial, sans-serif">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background-color: #f0f6f4">
+  <body style="margin:0; padding:0; background-color:#eef5f2; color:#132720; font-family:Arial, Helvetica, sans-serif; -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%;">
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%; background-color:#eef5f2;">
       <tr>
-        <td align="center" style="padding: 32px 16px">
-          <table
-            role="presentation"
-            width="100%"
-            cellspacing="0"
-            cellpadding="0"
-            style="max-width: 520px; background-color: #ffffff; border: 1px solid #dce9e4; border-radius: 16px"
-          >
+        <td align="center" style="padding:32px 16px;">
+          <!--[if mso]><table role="presentation" width="600" cellspacing="0" cellpadding="0" border="0"><tr><td><![endif]-->
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%; max-width:600px; background-color:#ffffff; border:1px solid #d7e5df; border-radius:18px;">
             <tr>
-              <td style="padding: 28px 24px 32px">
-                <table role="presentation" cellspacing="0" cellpadding="0">
+              <td style="padding:32px 28px 12px;">
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0">
                   <tr>
-                    <td style="padding-right: 10px">
-                      <img src="{{ .SiteURL }}/finpro-logo.png" width="36" height="36" alt="" style="display: block; border: 0" />
+                    <td width="40" style="width:40px; padding:0 10px 0 0; vertical-align:middle;">
+                      <img src="{{ .SiteURL }}/finpro-logo.png" width="40" height="40" alt="FINPRO" style="display:block; width:40px; height:40px; border:0; outline:none; text-decoration:none;" />
                     </td>
-                    <td style="font-size: 20px; font-weight: bold; color: #172923">FINPRO</td>
+                    <td style="padding:0; vertical-align:middle; font-size:20px; line-height:24px; font-weight:700; letter-spacing:-0.3px; color:#132720;">FINPRO</td>
                   </tr>
                 </table>
-                <h1 style="margin: 24px 0 12px; font-size: 25px; line-height: 1.25">Restablece tu contraseña</h1>
-                <p style="margin: 0 0 24px; font-size: 16px; line-height: 1.55">Usa este enlace para elegir una nueva contraseña para tu cuenta de FINPRO.</p>
-                <p style="margin: 0 0 24px">
-                  <a
-                    href="{{ .ConfirmationURL }}"
-                    style="
-                      display: inline-block;
-                      padding: 13px 18px;
-                      border-radius: 8px;
-                      background-color: #4fd1a5;
-                      color: #05221a;
-                      font-size: 16px;
-                      font-weight: bold;
-                      text-decoration: underline;
-                    "
-                    >Restablecer contraseña</a
-                  >
-                </p>
-                <p style="margin: 0; color: #4b6058; font-size: 14px; line-height: 1.55">Si no solicitaste este cambio, puedes ignorar el correo.</p>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:20px 28px 32px;">
+                <h1 style="margin:0 0 12px; color:#132720; font-size:28px; line-height:34px; font-weight:700; letter-spacing:-0.5px;">Restablece tu contraseña</h1>
+                <p style="margin:0 0 26px; color:#425b51; font-size:16px; line-height:24px;">Este enlace te permite elegir una nueva contraseña para tu cuenta de FINPRO.</p>
+                <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 22px;">
+                  <tr>
+                    <td align="center" bgcolor="#4fd1a5" style="border-radius:10px; background-color:#4fd1a5;">
+                      <!--[if mso]><v:roundrect xmlns:v="urn:schemas-microsoft-com:vml" href="{{ .ConfirmationURL }}" style="height:48px;v-text-anchor:middle;width:236px;" arcsize="21%" strokecolor="#4fd1a5" fillcolor="#4fd1a5"><w:anchorlock/><center style="color:#06241b;font-family:Arial, Helvetica, sans-serif;font-size:16px;font-weight:bold;">Restablecer contraseña</center></v:roundrect><![endif]-->
+                      <!--[if !mso]><!-- -->
+                      <a href="{{ .ConfirmationURL }}" target="_blank" style="display:inline-block; padding:15px 22px; border:1px solid #4fd1a5; border-radius:10px; background-color:#4fd1a5; color:#06241b; font-size:16px; line-height:18px; font-weight:700; text-align:center; text-decoration:none;">Restablecer contraseña</a>
+                      <!--<![endif]-->
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:0 0 26px; color:#425b51; font-size:14px; line-height:22px;">¿No funciona el botón? <a href="{{ .ConfirmationURL }}" target="_blank" style="color:#087e5b; font-weight:700; text-decoration:underline;">Abrir enlace de recuperación</a></p>
+                <p style="margin:0; padding-top:22px; border-top:1px solid #d7e5df; color:#5e7269; font-size:14px; line-height:22px;">Si no solicitaste este cambio, puedes ignorar este correo.</p>
               </td>
             </tr>
           </table>
+          <!--[if mso]></td></tr></table><![endif]-->
         </td>
       </tr>
     </table>

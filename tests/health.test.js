@@ -47,3 +47,10 @@ test('health comprueba que PostgreSQL responde sin requerir acceso anónimo a pe
   };
   await checkSupabase(client);
 });
+
+test('el logo público permite cargarse desde el correo de recuperación', async () => {
+  const res = await request(app).get('/finpro-logo.png');
+  assert.equal(res.status, 200);
+  assert.match(res.headers['content-type'], /^image\/png/);
+  assert.equal(res.headers['cross-origin-resource-policy'], 'cross-origin');
+});
