@@ -26,8 +26,8 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const [googleEnabled, setGoogleEnabled] = useState(false);
   const supportsGoogle = mode === 'login' || mode === 'register';
   useEffect(() => {
-    if (user) navigate(requestedDestination(location), { replace: true });
-  }, [user, navigate, location]);
+    if (user && mode !== 'reset') navigate(requestedDestination(location), { replace: true });
+  }, [user, navigate, location, mode]);
   useEffect(() => {
     let cancelled = false;
     if (!supportsGoogle) {
@@ -109,7 +109,8 @@ export function AuthPage({ mode }: { mode: Mode }) {
         } else {
           await api.post('/api/auth/reset-password', { token: query.get('token'), password: values.password });
         }
-        setDone('Tu contraseña fue actualizada. Ya puedes iniciar sesión.');
+        window.location.assign('/login?password=updated');
+        return;
       }
     } catch (cause) {
       if (mode === 'login' && cause instanceof ApiError && /confirma tu correo/i.test(cause.message)) {
@@ -197,6 +198,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
             </div>
           ) : (
             <form onSubmit={submit} noValidate>
+              {mode === 'login' && new URLSearchParams(location.search).get('password') === 'updated' && <p className="form-ok" role="status">Tu contraseña fue actualizada. Ya puedes iniciar sesión.</p>}
               {error && (
                 <div className="form-error" role="alert">
                   <p>{error}</p>
@@ -280,10 +282,14 @@ function Field({
   autoComplete?: string;
   minLength?: number;
 }) {
+  const [visible, setVisible] = useState(false);
   return (
     <div className="field">
       <label htmlFor={name}>{label}</label>
-      <input className="input" id={name} name={name} type={type} autoComplete={autoComplete} minLength={minLength} required />
+      <div className={type === 'password' ? 'auth-password' : undefined}>
+        <input className="input" id={name} name={name} type={type === 'password' && visible ? 'text' : type} autoComplete={autoComplete} minLength={minLength} required />
+        {type === 'password' && <button type="button" className="auth-password-toggle" aria-label={`${visible ? 'Ocultar' : 'Mostrar'} ${label.toLocaleLowerCase('es')}`} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? 'Ocultar' : 'Mostrar'}</button>}
+      </div>
     </div>
   );
 }

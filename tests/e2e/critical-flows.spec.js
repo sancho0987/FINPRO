@@ -2,6 +2,28 @@ const { test, expect } = require('@playwright/test');
 
 const password = 'Clave1234';
 
+test('permite ver contraseñas y vuelve al inicio de sesión tras recuperarla', async ({ page }) => {
+  await page.goto('/login');
+  const loginPassword = page.getByLabel('Contraseña', { exact: true });
+  await loginPassword.fill('Clave1234');
+  await page.getByRole('button', { name: 'Mostrar contraseña', exact: true }).click();
+  await expect(loginPassword).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Ocultar contraseña', exact: true }).click();
+  await expect(loginPassword).toHaveAttribute('type', 'password');
+
+  await page.route('**/api/auth/recovery/password', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }));
+  await page.goto('/reset?recovery=1');
+  await page.getByLabel('Nueva contraseña', { exact: true }).fill('NuevaClave123');
+  await page.getByLabel('Confirmar contraseña', { exact: true }).fill('NuevaClave123');
+  await page.getByRole('button', { name: 'Mostrar nueva contraseña' }).click();
+  await expect(page.getByLabel('Nueva contraseña', { exact: true })).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Mostrar confirmar contraseña' }).click();
+  await expect(page.getByLabel('Confirmar contraseña', { exact: true })).toHaveAttribute('type', 'text');
+  await page.getByRole('button', { name: 'Guardar contraseña' }).click();
+  await expect(page).toHaveURL(/\/login\?password=updated$/);
+  await expect(page.getByRole('status')).toContainText('Tu contraseña fue actualizada');
+});
+
 async function register(page, testInfo) {
   const email = `e2e-${testInfo.project.name}-${Date.now()}@example.test`;
   await page.goto('/register');
